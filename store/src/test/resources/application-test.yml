@@ -1,0 +1,21 @@
+spring:
+  flyway:
+    enabled: true
+    locations: 
+      - filesystem:./setup-master         
+    schemas:  
+      - retail
+    default-schema: retail
+  datasource:
+    url: jdbc:postgresql://localhost:5432/store_service
+    username: postgres
+    password: a_passwd234
+    jpa:
+      properties:
+        hibernate:
+            dialect: org.hibernate.dialect.PostgreSQLDialect
+            ddl-auto: none                       
+            defer-datasource-initialization: true
+app:
+  api-key: NxzrehYu67vkfqs9utIws2ifgzVZzjJ9XZ7LFSCTgpQ1oB9ESi9G8MCZ9
+  api-key-header: X-API-KEY

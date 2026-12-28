@@ -22,3 +22,10 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+
+
+# removes the data directory contained in the microservices
+**/data/
+
+# removes the sql scripts from the commit
+*.sql

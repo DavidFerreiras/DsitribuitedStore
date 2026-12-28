@@ -1,0 +1,18 @@
+spring:
+  flyway:
+    enabled: true
+    locations: 
+      - filesystem:./setup-master         #relative to the MODULE root
+    schemas:  
+      - retail
+    default-schema: retail
+  datasource:
+    url: jdbc:postgresql://localhost:5432/stock_service
+    username: postgres
+    password: a_passwd234
+    jpa:
+      properties:
+        hibernate:
+            dialect: org.hibernate.dialect.PostgreSQLDialect
+            ddl-auto: none                       # flyway creates tables
+            defer-datasource-initialization: true
