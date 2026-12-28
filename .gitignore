@@ -26,6 +26,3 @@ replay_pid*
 
 # removes the data directory contained in the microservices
 **/data/
-
-# removes the sql scripts from the commit
-*.sql
