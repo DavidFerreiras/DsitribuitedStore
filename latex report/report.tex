@@ -1,0 +1,358 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage[hidelinks]{hyperref}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\newcommand{\code}[1]{\texttt{#1}}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\begin{document}
+\sloppy
+
+\title{SIC Sales: A Service-Based Architecture for Stores, Stock and Online Sales\\
+{\footnotesize Exercise Series \#9 --- M5: Microservices}
+}
+
+\author{\IEEEauthorblockN{1\textsuperscript{st} Tomás Baptista}
+\IEEEauthorblockA{\textit{Mestrado em Engenharia Informática e de Computadores} \\
+\textit{Aluno 48357}\\
+Lisboa, Portugal\\
+A48357@alunos.isel.pt}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} David Ferreira}
+\IEEEauthorblockA{\textit{Mestrado em Engenharia Informática e de Computadores} \\
+\textit{Aluno 48358}\\
+Lisboa, Portugal\\
+A48358@alunos.isel.pt}
+}
+
+\maketitle
+
+\begin{abstract}
+This document describes the evolution of the SIC Sales system, developed for the SIC (Dependable Informatics Systems) course, into a service-based architecture. Each location, headquarters included, runs its own store service with its own database, and is the only one that changes its stock. A store therefore keeps selling when the rest of the system is unreachable. The stock service keeps an overview of all locations, fed by events, and reserves stock for online orders by asking the locations through message queues. The order service coordinates online sales with an orchestrated SAGA that uses the stock and payment services, and undoes the completed steps when one fails. We describe the architecture, the changes made to each service, and the behaviour observed under concurrency, network partitions and crashes.
+\end{abstract}
+
+\begin{IEEEkeywords}
+SIC, Dependable Informatics Systems, Microservices, SAGA, Data Ownership, Transactional Outbox, Message Queue, Eventual Consistency
+\end{IEEEkeywords}
+
+\section{Introduction}
+In Exercise Series \#3 we built a sales system with three microservices, in which the order service coordinated a purchase with an orchestrated SAGA. That version reserved stock directly at one fixed store, \code{ST-002}, and had no view of the stock of the whole company.
+
+This series asks for two properties that pull in opposite directions. Online sales need a global view of the stock, while each store must be able to sell what it has even if it loses contact with everything else. A single shared stock database would give the first and prevent the second. Our solution gives each location the authority over its own stock and accepts that the global view may be out of date for a while. The decisions that can't tolerate old data, such as reserving stock, are always taken by the location that owns it.
+
+Section~\ref{sec:req} summarises the requirements. Section~\ref{sec:arch} presents the architecture. Sections~\ref{sec:stock} to~\ref{sec:config} detail the changes to each service and to the configuration. Section~\ref{sec:faults} lists the faults found in the initial code. Section~\ref{sec:tests} presents the tests, and Section~\ref{sec:discussion} discusses guarantees, limitations and trade-offs.
+
+\section{Requirements}
+\label{sec:req}
+The requirements that shaped the solution are:
+\begin{itemize}
+    \item the stock service has an overview of the stock at each location, and headquarters (HQ) is a location that makes no local sales;
+    \item each store sells its local stock even without connectivity, and the stock is reconciled when connectivity returns;
+    \item local sales don't use the payment service;
+    \item online sales depend on the stock and payment services, and not on a specific store;
+    \item all configuration comes from environment variables.
+\end{itemize}
+
+We added one rule of our own: only the location that owns the data can write or delete it. The stock service can see the stock of a store but never changes it.
+
+\textbf{Deviation from the assignment.} The assignment states that online sales can only rely on the stock held at headquarters. Our solution uses headquarters first and, when it doesn't have enough, the stores, so that a sale isn't lost while the company still has the product. Setting \code{STOCK\_STORE\_FALLBACK=false} gives the behaviour described in the assignment, with no change to the code.
+
+\section{Architecture}
+\label{sec:arch}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  svc/.style={draw, rounded corners=2pt, fill=blue!7, minimum width=2.5cm, minimum height=0.95cm, align=center},
+  db/.style={draw, cylinder, shape border rotate=90, aspect=0.25, fill=gray!12, minimum width=1.5cm, minimum height=0.9cm, align=center},
+  q/.style={draw, fill=orange!15, minimum width=2.3cm, minimum height=0.8cm, align=center},
+  cli/.style={align=center},
+  a/.style={-{Stealth[length=2mm]}},
+  ev/.style={-{Stealth[length=2mm]}, dashed}]
+  \node[cli] (client) at (0,0) {Online\\client};
+  \node[svc] (order) at (3,0) {Order service\\(SAGA)};
+  \node[svc] (pay) at (3,-2.3) {Payment\\service};
+  \node[svc] (stock) at (7.3,0) {Stock service};
+  \node[db] (sdb) at (7.3,-2.3) {Overview};
+  \node[q] (cmd) at (11,0.9) {\code{store.commands}};
+  \node[q] (evt) at (11,-0.9) {\code{stock.events}};
+  \node[svc] (hq) at (14.7,1.7) {Store service\\HQ};
+  \node[svc] (s1) at (14.7,0) {Store service\\ST-001};
+  \node[svc] (s2) at (14.7,-1.7) {Store service\\ST-002};
+  \node[db] (d0) at (16.8,1.7) {HQ};
+  \node[db] (d1) at (16.8,0) {ST-001};
+  \node[db] (d2) at (16.8,-1.7) {ST-002};
+  \draw[a] (client) -- (order);
+  \draw[a] (order) -- node[above,align=center] {reserve,\\release} (stock);
+  \draw[a] (order) -- node[right] {pay, refund} (pay);
+  \draw (stock) -- (sdb);
+  \draw[a] (stock.east) -- (cmd.west);
+  \draw[a] (cmd.east) -- (hq.west);
+  \draw[a] (cmd.east) -- (s1.west);
+  \draw[a] (cmd.east) -- (s2.west);
+  \draw[ev] (hq.west) -- (evt.east);
+  \draw[ev] (s1.west) -- (evt.east);
+  \draw[ev] (s2.west) -- (evt.east);
+  \draw[ev] (evt.west) -- (stock.east);
+  \draw (hq) -- (d0); \draw (s1) -- (d1); \draw (s2) -- (d2);
+\end{tikzpicture}
+\caption{Architecture. Solid arrows are requests and commands, dashed arrows are stock events. The order and payment services also have their own databases, and the queue with the replies of the stores isn't shown.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Services}
+Fig.~\ref{fig:arch} shows the services. The \textbf{store service} owns the stock of one location. The same code runs once per location, headquarters included, each with its own database. The \textbf{stock service} keeps the overview and reserves stock for online orders. The \textbf{order service} runs the SAGA of each online order. The \textbf{payment service} handles online payments and refunds.
+
+Treating headquarters as one more store service, configured with \code{STORE\_TYPE=HQ}, avoids a special case: its stock is synchronised and reserved like that of any store. The only difference is that it refuses local sales.
+
+\subsection{Data decomposition}
+Each service has its own database, and references between services use business identifiers: the SKU for products, the code for stores and the transaction id for orders. Table~\ref{tab:data} shows who owns each set of data.
+
+\begin{table}[t]
+\caption{Data ownership}
+\label{tab:data}
+\centering
+\begin{tabular}{@{}L{2.5cm}L{2.2cm}L{2.9cm}@{}}
+\toprule
+\textbf{Data} & \textbf{Owner} & \textbf{Copies} \\
+\midrule
+Inventory & Each location & Stock service, read only \\
+Stock movements & Each location & Stock service \\
+Stock held for an online order & The location that holds it & Stock service records where it is \\
+Reservation requests & Stock service & None \\
+SAGA log & Order service & None \\
+Payments and cards & Payment service & None \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Communication}
+The order service calls the stock and payment services by HTTP, because it needs the answer to continue. The stock service and the stores communicate through RabbitMQ:
+\begin{itemize}
+    \item \code{store.commands} is an exchange. Each store has its own queue, bound to its code and to the key \code{ALL}, so a command can reach one store or all of them. The answers return to a private queue of the stock service, matched by a correlation id.
+    \item \code{stock.events} is a durable queue where the locations publish their stock changes.
+\end{itemize}
+With queues, the stock service doesn't need the address of any store, and the events wait in the queue while the stock service is down.
+
+\section{Stock Service}
+\label{sec:stock}
+The original service changed the inventory of any store directly in its own database. This breaks the ownership rule, so the service was rebuilt around the operations in Table~\ref{tab:api}. The endpoint that moved stock between stores was removed for the same reason.
+
+\begin{table}[t]
+\caption{Stock service operations (prefix \code{/stock-service})}
+\label{tab:api}
+\centering
+\begin{tabular}{@{}L{4.1cm}L{3.9cm}@{}}
+\toprule
+\textbf{Endpoint} & \textbf{Purpose} \\
+\midrule
+\code{GET /inventory/\allowbreak product/\{sku\}} & Stock of a product at every location \\
+\code{GET /inventory/\allowbreak store/\{code\}} & Stock of a location \\
+\code{POST /reservations} & Reserve the products of an order \\
+\code{GET /reservations/\{id\}} & State of a reservation \\
+\code{DELETE /reservations/\{id\}} & Release a reservation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Queries}
+By default a query returns the last synchronised stock, which works even if the broker and the stores are down. With \code{live=true} the locations are asked through their queues, and those that don't answer in time are reported with the synchronised value. Each line says which case it is.
+
+\subsection{Building the overview}
+Each event carries the current quantity of a product and a version number, which the store increases with every change. The overview is updated only if the version is newer than the one it has. Repeated and out-of-order events therefore do no harm. A location is registered by its first event, so a new store needs no change to the stock service.
+
+\subsection{Reserving stock}
+The request has the transaction id, given by the order service, and the list of products. The service then:
+\begin{enumerate}
+    \item records the transaction id. If it already exists, the previous answer is returned;
+    \item asks all locations for their current stock of the products;
+    \item for each product, orders the locations that have enough: headquarters first, then the stores by decreasing stock;
+    \item sends a reserve command to the first one. The location checks its stock again and accepts or refuses. If it refuses or doesn't answer, the next one is tried;
+    \item if a product can't be reserved anywhere, releases the others and answers no. Otherwise answers yes, and where each product is.
+\end{enumerate}
+Each product comes from a single location, and an order is reserved completely or not at all. Online orders don't use the safety stock of a location.
+
+\subsection{Lost answers and releases}
+When a store doesn't answer a reserve command, it isn't possible to know if it reserved. The attempt is written in the database before the command is sent, and after a timeout it is marked as \code{RELEASING}. A background job sends the release until the store confirms it. The same job handles the releases asked by the order service and the requests interrupted by a crash. Commands expire after the timeout, so a store that returns doesn't execute old requests.
+
+\section{Store Service}
+\label{sec:store}
+
+\subsection{Local sales}
+\code{POST /store-service/sale} uses only the database of the store. It works, and the service can even start, without the broker and the stock service. The sale has an id chosen by the till, so repeating a request after a failure doesn't sell twice. Online reservations and local sales lock the same inventory row, so the same unit is never sold twice.
+
+\subsection{Synchronisation}
+Synchronisation uses the transactional outbox pattern~\cite{b4}. Each stock change and its movement are written in the same local transaction, so neither can exist without the other. A job sends the movements that haven't been published, and marks each one only after the broker confirms it. While the store is offline the movements accumulate in its database, and they are sent when the connection returns. If the store fails between sending and marking, the movement is sent again, and the stock service ignores the repetition.
+
+The store also sends a complete snapshot when it starts, after a disconnection and periodically, which corrects any remaining difference.
+
+\subsection{Reservations}
+A reservation takes the stock from the inventory immediately, and a release returns it. The store remembers refused and released transactions. A repeated command gets the same answer, and a release that arrives before its reservation cancels it.
+
+\section{Order Service}
+\label{sec:order}
+The SAGA keeps the seven states of the previous series (Fig.~\ref{fig:saga}), and its id is now the transaction id used by the stock and payment services. Four aspects changed.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  s/.style={draw, rounded corners=2pt, fill=blue!7, minimum width=1.55cm, minimum height=0.6cm},
+  f/.style={s, fill=red!9},
+  a/.style={-{Stealth[length=2mm]}}]
+  \node[s] (start) at (0,0) {START};
+  \node[s] (stock) at (2.3,0) {STOCK};
+  \node[s] (pay) at (4.6,0) {PAYMENT};
+  \node[s] (end) at (6.9,0) {END};
+  \node[f] (sf) at (0,-1.6) {STOCK\_FAIL};
+  \node[f] (pf) at (2.3,-1.6) {PAYMENT\_FAIL};
+  \node[f] (err) at (1.15,-3.3) {ERROR};
+  \draw[a] (start) -- (stock);
+  \draw[a] (stock) -- (pay);
+  \draw[a] (pay) -- (end);
+  \draw[a] (start) -- (sf);
+  \draw[a] (stock) -- (pf);
+  \draw[a] (sf) -- node[left] {release} (err);
+  \draw[a] (pf) -- node[right] {refund, release} (err);
+\end{tikzpicture}
+\caption{States of the SAGA. The transitions to ERROR happen only after the compensation succeeds.}
+\label{fig:saga}
+\end{figure}
+
+\textbf{Stock.} The order service no longer chooses a store. It asks the stock service for a reservation and receives the answer and the locations.
+
+\textbf{Compensation.} In the previous version a failed step wasn't compensated. This is only correct if the failure is certain. After a timeout the step may have been executed, so the failed step is now undone as well: a payment failure triggers a refund and a release, and a stock failure triggers a release. Both operations can be repeated, and are harmless when there is nothing to undo.
+
+\textbf{Retry and recovery.} A SAGA goes to \code{ERROR} only when its compensation succeeds. Otherwise it keeps its state, and a job tries again. The same job finds the SAGAs interrupted by a crash and undoes them, since the customer never received a confirmation. For this purpose the order is stored in the log as JSON. This removes the limitation of having no retry mechanism, identified in Series~\#3.
+
+\textbf{Answer.} The original controller answered success whatever the result. It now returns 200 only if the order was completed and 409 otherwise, with the transaction id, the state, the reason and the locations of the stock.
+
+\section{Payment Service}
+\label{sec:payment}
+The endpoints, the messages and the data model didn't change. The changes make the service usable by the SAGA.
+
+\textbf{Refund validation.} The condition in \code{isValidRefund} was inverted. It refused a refund whose card, issuer and amount matched the original payment, and accepted one that didn't match. With the new compensation, a customer could have been charged for an order that failed. A refund is now accepted only if the three values match. The amounts are compared with \code{compareTo} instead of \code{equals}, because for \code{BigDecimal} the values 30.0 and 30.00 are not equal according to \code{equals}.
+
+\textbf{Repetition.} A transaction can be paid once and refunded once. A refund without a payment gets a 400, which the order service interprets as having nothing to refund. It can therefore ask for a refund without knowing if the payment was made.
+
+\textbf{Health check.} The API key interceptor left public the path of the store service instead of its own, so the health check required a key. The path was corrected.
+
+\textbf{Configuration.} The port, the database, the API key and the log level come from environment variables. The database is published on port 5434, because port 8082 is used by the stock service.
+
+\textbf{Tests.} Eight automated tests cover payments, refunds and the API key. Run against the original code, three of them fail: the refund that doesn't match, the repeated refund and the public health check.
+
+\section{Configuration and Deployment}
+\label{sec:config}
+A single \code{docker-compose.yml} describes the system: the broker, headquarters, two stores, the three other services and one database for each. All values come from a \code{.env} file, for which \code{.env.example} is the model. One \code{Dockerfile} builds every service, with the module as an argument. The stores depend only on their own database, and not on the broker, which reflects their autonomy.
+
+The SQL scripts were changed as follows:
+\begin{itemize}
+    \item \textbf{Stock:} the tables for reservations, the version of each inventory row and the type of location were added. The initial stores and stock were removed, because this data now arrives from its owners.
+    \item \textbf{Store:} the tables for movements and reservations were added. A new script leaves in each database only the location that owns it.
+    \item \textbf{Order:} the log stores the complete order, the reason of a failure and the time of the last change.
+\end{itemize}
+
+\textbf{Adding a store.} The services and variables of an existing store are copied in \code{docker-compose.yml} and \code{.env}, with a new code and new ports. The store registers itself in the stock service.
+
+\section{Faults Found in the Initial Code}
+\label{sec:faults}
+Some faults prevented the system from working and had to be corrected. Those of the payment service are in Section~\ref{sec:payment}.
+\begin{itemize}
+    \item \textbf{Store:} two controllers declared the same endpoints, so the service didn't start. The API key was fixed in the code, ignoring the configuration.
+    \item \textbf{Store:} both versions of the SQL scripts ran in the container, which duplicated the global prices.
+    \item \textbf{Order:} the payment requests had no API key, so all of them were refused with 401.
+    \item \textbf{Order:} a product was considered available only if its free stock was exactly equal to the quantity ordered.
+    \item \textbf{Configuration:} the ports of several services and databases were the same.
+\end{itemize}
+
+\section{Tests}
+\label{sec:tests}
+
+\subsection{Environment}
+The services were run as separate processes on one machine, with PostgreSQL~16 and RabbitMQ~3.12: headquarters with 50 units of each product, \code{ST-001} with 100 and \code{ST-002} with 120. The safety stock was 10 units at each store and zero at headquarters.
+
+\subsection{Automated tests}
+There are 43 automated tests: 21 in the stock service, 14 in the store service and 8 in the payment service. All of them pass. They cover the order in which locations are tried, refusals, lost answers, repeated requests, old events, the safety stock and refunds. The order service has no automated tests, and was verified through the scenarios below.
+
+\subsection{API tests}
+The Postman collection has 24 requests with 40 checks, all successful. It uses an environment with the configurable values, such as the ports. It covers all the endpoints of the stock service, a local sale followed by its synchronisation, a completed order and an order with the payment refused.
+
+\subsection{Concurrency}
+We sent 120 reservations of 4 units and 60 local sales of 3 units of the same product, with 40 requests at a time. The system accepted 61 reservations and 4 sales. The 244 reserved units were exactly those held by the locations (48, 88 and 108), and no stock became negative. The slowest reservation took 2.07~s. At the end, the overview was equal to the stock of every location.
+
+\subsection{Partitions and failures}
+Table~\ref{tab:failures} summarises the scenarios. In all of them the stock, the payments and the overview were correct at the end.
+
+\begin{table*}[t]
+\caption{Behaviour under partitions and partial failures}
+\label{tab:failures}
+\centering
+\begin{tabular}{@{}L{4.1cm}L{6.3cm}L{6.3cm}@{}}
+\toprule
+\textbf{Failure} & \textbf{During the failure} & \textbf{After recovery} \\
+\midrule
+Broker stopped & The store sold normally. The online order was refused, and the queries returned the last synchronised stock & The sale reached the stock service without intervention \\
+Store restarted without broker & The service started and sold & The sale was synchronised \\
+Headquarters frozen & The order was served by \code{ST-002} in 1.55~s, the time of waiting for headquarters & The stock of headquarters didn't change \\
+Payment service frozen, then stock service killed & The order failed after 30~s and its SAGA stayed in \code{PAYMENT\_FAIL} & The payment, executed late, was refunded once, and the stock was released \\
+Order service killed during a payment & The client lost the connection & The SAGA was recovered: one payment, one refund, stock released \\
+Store killed before a release & The release stayed pending & The store received it, and its stock returned to the initial value \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Guarantees}
+\begin{itemize}
+    \item \textbf{Autonomy:} a store sells its stock whatever the state of the other services.
+    \item \textbf{No overselling:} the owner decides, in a local transaction, and its stock never becomes negative.
+    \item \textbf{Eventual consistency:} the overview becomes equal to the stock of the locations once they can communicate.
+    \item \textbf{Atomicity by compensation:} an order ends completed, or with its steps undone. A distributed commit such as two-phase commit~\cite{b2} would give stronger isolation, but a store would block while waiting for the others. The SAGA~\cite{b3} accepts intermediate states in exchange for autonomy.
+\end{itemize}
+In terms of the trade-off between local autonomy and global consistency, the system prefers availability for local sales and consistency for online ones. During a partition an online order may be refused although the product exists, but it is never sold twice. The price is latency: a reservation waits for the slowest store, up to a configurable limit.
+
+\subsection{Limitations}
+\begin{itemize}
+    \item If the payment service executes a payment only after having refused its refund, the payment remains.
+    \item The monthly limit of a card is validated against each payment in isolation, because the sum of the previous payments is discarded. This fault is known and wasn't corrected in this work.
+    \item The broker is a single point of failure for online sales.
+    \item A store that is offline delays every reservation by the query timeout.
+    \item If the database of a store is recreated alone, its versions restart, and the stock service ignores it until they exceed the previous ones.
+    \item API keys and passwords are static and stored in text files, as in Series~\#3, and the stock service requires no key.
+    \item Customers and the payment of local sales aren't implemented.
+\end{itemize}
+Possible improvements are a replicated broker, excluding from the queries the stores that haven't communicated recently, and a service to manage secrets.
+
+\subsection{Removing a store}
+Stopping the containers isn't enough. The store may have movements still to send and reservations of orders not yet delivered, and the stock service would continue to wait for its answers. A safe removal has to stop new reservations at the store, wait until its movements are synchronised and its reservations concluded, transfer the remaining stock, and only then remove its queue and mark it as inactive. Its history must be kept, because past orders refer to it. The system doesn't support this inactive state yet.
+
+\subsection{Microservices in this system}
+The main advantage is that the separation follows a real need: the stores are physically separate and must work alone. The failure of one doesn't affect the others, a new store is one more instance of the same service, and each service can be deployed by itself.
+
+The main disadvantage is complexity. A sale that would be one transaction in a single database now needs a SAGA, idempotent operations, retries and reconciliation, and much of this work consisted of handling failures that wouldn't exist in a monolith. There are also more components to operate, and following an order requires the logs of several services. For a company with a single store this cost wouldn't be justified.
+
+\section{Conclusion}
+The system allows each store to sell independently, and gives online sales a view of all the stock. The decision with the most consequences was to give each location the exclusive authority over its data. It made offline sales simple, and moved the difficulty to the communication, where it was handled with an outbox~\cite{b4}, queues~\cite{b1}, versions and repeatable operations. The tests with interrupted services were the most useful, because most of the design exists for situations that don't occur when everything works.
+
+\begin{thebibliography}{00}
+\bibitem{b1} Philip A. Bernstein \& Eric Newcomer, \emph{Principles of Transaction Processing}, 2nd ed., ch. 4: Queued Transaction Processing. Morgan Kaufmann, 2009.
+\bibitem{b2} Philip A. Bernstein \& Eric Newcomer, \emph{Principles of Transaction Processing}, 2nd ed., ch. 8: Two-Phase Commit. Morgan Kaufmann, 2009.
+\bibitem{b3} Sam Newman, \emph{Building Microservices: Designing Fine-Grained Systems}, 2nd ed., ch. 6: Workflow. O'Reilly, 2021.
+\bibitem{b4} Chris Richardson, \emph{Microservices Patterns}, ch. 3: Interprocess Communication in a Microservice Architecture. Manning, 2018.
+\end{thebibliography}
+
+\end{document}
