@@ -18,6 +18,12 @@ function useStored(storage, key, fallback) {
       // private window: lasts until the page is closed
     }
   }, [storage, key, value])
+  useEffect(() => {
+    // what changes in one tab changes in the others, such as signing out
+    const sync = (e) => { if (e.storageArea === storage && (e.key === key || e.key === null)) setValue(read(storage, key, fallback)) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [storage, key]) // eslint-disable-line
   return [value, setValue]
 }
 
@@ -25,8 +31,8 @@ const Shop = createContext(null)
 export const useShop = () => useContext(Shop)
 
 export function ShopProvider({ children }) {
-  // The session ends with the tab. The basket stays.
-  const [stored, setSession] = useStored(sessionStorage, 'sic.session', null)
+  // Both stay when the browser is closed. The session ends when its token expires or the customer signs out
+  const [stored, setSession] = useStored(localStorage, 'sic.session', null)
   const [basket, setBasket] = useStored(localStorage, 'sic.basket', {})
   const [catalog, setCatalog] = useState({ status: 'loading', products: [] })
 

@@ -76,7 +76,7 @@ flowchart TB
 
 ### Customers and authentication
 
-- **Accounts.** The customer service stores passwords with BCrypt. Registering or signing in returns a token (JWT, HS256) that lasts `JWT_MINUTES`.
+- **Accounts.** The customer service stores passwords with BCrypt. Registering or signing in returns a token (JWT, HS256) that lasts `JWT_MINUTES` (7 days by default). The shop keeps it in the browser, so the customer stays signed in after closing it, until the token expires or they sign out.
 - **Orders belong to a customer.** Creating and reading orders requires `Authorization: Bearer <token>`. The order service checks the token by itself with the same `JWT_SECRET`, so orders work even if the customer service is down. The customer is saved in the order, and the order of another customer is answered with 404.
 - **Prices.** The order service asks the stock service for names and prices, and ignores any price sent by the client. The price is the one at HQ plus `STORE_TAX_RATE_PCT`.
 - **Customers of the stores.** A store registers customers in its own database, without connectivity, and sends them through `customer.events` when it can. Someone registered at a store can open an online account with the same e-mail and NIF.

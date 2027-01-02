@@ -286,7 +286,7 @@ services:
       CUSTOMER_DB_PASSWORD: ${DB_PASSWORD}
       CUSTOMER_API_KEY: ${CUSTOMER_API_KEY:?Add CUSTOMER_API_KEY to the .env file}
       JWT_SECRET: ${JWT_SECRET:?Add JWT_SECRET to the .env file (at least 32 characters)}
-      JWT_MINUTES: ${JWT_MINUTES:-120}
+      JWT_MINUTES: ${JWT_MINUTES:-10080}
 
   # The online shop (React), and the only door from the browser to the services
   web:

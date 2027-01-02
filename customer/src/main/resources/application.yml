@@ -25,4 +25,4 @@ app:
   api-key: ${CUSTOMER_API_KEY}          # to list all the customers
   jwt:
     secret: ${JWT_SECRET}               # at least 32 characters, the same in the order service. No default on purpose
-    minutes: ${JWT_MINUTES:120}
+    minutes: ${JWT_MINUTES:10080}

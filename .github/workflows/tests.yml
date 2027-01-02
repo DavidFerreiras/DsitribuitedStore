@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [stock, store, payment]
+        module: [stock, store, payment, order, customer]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -53,7 +53,7 @@ jobs:
 
       # hq, store1 and store2 share one image, so it is built only once
       - name: Build
-        run: docker compose build stock hq order payment
+        run: docker compose build stock hq order payment customer web
       - name: Start
         run: docker compose up -d
 
@@ -61,11 +61,18 @@ jobs:
         id: ready
         run: python3 tests/scenarios.py wait
 
-      - name: Postman collection
+      - name: Postman collections
         run: |
-          npx --yes newman@6 run postman/stock-service.postman_collection.json \
-            -e postman/sic-local.postman_environment.json \
-            --env-var "storeApiKey=$(grep '^STORE_API_KEY=' "$ENV_FILE" | cut -d= -f2)"
+          value() { grep "^$1=" "$ENV_FILE" | cut -d= -f2; }
+          for collection in stock-service online-sales; do
+            npx --yes newman@6 run "postman/$collection.postman_collection.json" \
+              -e postman/sic-local.postman_environment.json \
+              --env-var "storeApiKey=$(value STORE_API_KEY)" \
+              --env-var "customerApiKey=$(value CUSTOMER_API_KEY)"
+          done
+
+      - name: The online shop answers
+        run: curl --fail --silent --show-error http://localhost:3000/api/catalog | grep P0001
 
       - name: Failure scenarios
         # also when Postman fails

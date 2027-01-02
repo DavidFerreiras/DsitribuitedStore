@@ -284,7 +284,7 @@ The order service also stopped trusting the prices sent by the client. It asks t
 A store registers customers in its own database, so this works without connectivity. They are sent to the customer service with the same outbox technique as the stock movements, which gives headquarters the overview of all customers. A person registered at a store can open an online account by giving the same e-mail and tax number (NIF), and keeps the same identifier.
 
 \subsection{Online shop}
-The shop is a React application with the catalogue, the product page with the availability at each location, the basket, the account, the payment and the history of orders. It is served by nginx, which is also the only entrance from the browser to the services. Only the operations that the shop needs are exposed, so the reservations and the list of customers can't be reached from outside. The attempts to register and sign in are limited by address. The token is kept only for the browser session.
+The shop is a React application with the catalogue, the product page with the availability at each location, the basket, the account, the payment and the history of orders. It is served by nginx, which is also the only entrance from the browser to the services. Only the operations that the shop needs are exposed, so the reservations and the list of customers can't be reached from outside. The attempts to register and sign in are limited by address. The token is kept in the local storage of the browser, so the customer stays signed in between visits, for 7 days by default. A script injected in the page could read it there, which is why nginx sends a policy that only allows the scripts of the shop.
 
 \section{Configuration and Deployment}
 \label{sec:config}
