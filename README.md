@@ -110,6 +110,16 @@ A local sale accepts two optional fields, `customerId` and `paymentMethod` (`CAS
 
 To test, import both files in `postman/` and run the collection with the `SIC local` environment.
 
+`tests/scenarios.py` breaks the running system (broker stopped, services frozen or killed, concurrent sales) and checks that stock and payments end up correct. It needs Python 3.8 or later:
+
+```
+python tests/scenarios.py --list
+python tests/scenarios.py
+python tests/scenarios.py broker-down
+```
+
+The `Tests` workflow in GitHub Actions runs the JUnit tests, the Postman collection and these scenarios on each pull request and each push to `main`.
+
 | Endpoint | |
 |---|---|
 | `GET /stock-service/inventory/product/{sku}?live=` | GetStockPorProduto |
