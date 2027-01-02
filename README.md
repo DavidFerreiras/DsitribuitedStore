@@ -60,7 +60,7 @@ flowchart TB
 ### How stock works
 
 - **Ownership.** Only a location writes its own stock. The stock service changes its overview only when a location publishes an event.
-- **Local sales** use only the store's database, so they work without the broker and without the stock service. HQ refuses them.
+- **Local sales** use only the store's database, so they work without the broker and without the stock service. A sale is written in `sales`, `sale_items`, `payments` and `stock_movements`, in the transaction that changes the stock. HQ refuses local sales.
 - **Synchronisation.** Each stock change is saved together with a row in `stock_movements`. A job sends the rows that have no `published_at`, and marks them after the broker confirms. Each event carries the current quantity and a version, so repeated or late events do no harm. A full snapshot is also sent at start, after a disconnection and every `STORE_SNAPSHOT_INTERVAL_MS`.
 - **ReserveStock.** The stock service asks every location for its stock through the queue, and sends a reserve command to HQ or, if HQ doesn't have enough, to the store with the most stock. The location checks again and decides. Each product comes from one location, and an order is reserved completely or not at all. Online orders never use the safety stock.
 - **Idempotency.** The transaction id is the saga id of the order. Repeating it gives the first answer.
@@ -97,6 +97,16 @@ docker compose up --build -d
 ```
 
 All the configuration is in `.env`. RabbitMQ has a console at http://localhost:15672. If the databases were created before a change to `setup-master`, `docker compose down -v` deletes them so that they are created again.
+
+### Data
+
+`V1` and `V2` in `store/setup-master` are the retail model and its data, unchanged. `V3` adds what the service needs, and `init-store.sql` runs the three and keeps only the data of the location in `STORE_CODE`. Each store starts with its past sales, and with 100 units of each product minus what those sales took. The past movements are also sent to the stock service. `ST-003` is in the data but has no service in `docker-compose.yml`. A location that isn't in the data starts with `STORE_INITIAL_STOCK`, as headquarters does.
+
+A local sale accepts two optional fields, `customerId` and `paymentMethod` (`CASH` by default):
+
+```
+{"saleId": "<uuid>", "customerId": 3, "paymentMethod": "CARD", "items": [{"sku": "P0001", "quantity": 2}]}
+```
 
 To test, import both files in `postman/` and run the collection with the `SIC local` environment.
 
@@ -237,10 +247,11 @@ Each service has its own database. References between services are by ID only, w
 | reservation_requests | Stock service | None |
 | reservations | Each location for the stock it holds. The stock service records where each one is | Own reservations |
 | sagalog | Order service | None |
-| customers | Order service | Own customers |
-| sales, sale_items | Order service | Own sales |
+| customers | Each location has the same initial copy. New customers can't be registered yet | All |
+| sales, sale_items (local) | Each store | Own sales |
+| online orders | Order service (`sagalog`). They aren't written in `sales` | None |
 | payments (online) | Payment service | None |
-| payments (local) | Order service (synchronised copy) | Own payments, created locally |
+| payments (local) | Each store | Own payments |
 
 
 ## Tech Stack

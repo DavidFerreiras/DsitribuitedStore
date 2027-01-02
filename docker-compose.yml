@@ -38,6 +38,7 @@ x-store-env: &store-env
   STORE_DB_USER: ${DB_USER}
   STORE_DB_PASSWORD: ${DB_PASSWORD}
   STORE_API_KEY: ${STORE_API_KEY}
+  STORE_TAX_RATE_PCT: ${STORE_TAX_RATE_PCT}
   STORE_SYNC_INTERVAL_MS: ${STORE_SYNC_INTERVAL_MS}
   STORE_SNAPSHOT_INTERVAL_MS: ${STORE_SNAPSHOT_INTERVAL_MS}
 
@@ -103,9 +104,8 @@ services:
       - "127.0.0.1:${HQ_DB_PORT}:5432"
     volumes:
       - hq-db-data:/var/lib/postgresql/data
-      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
-      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
-      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+      - ./store/setup-master:/setup:ro
+      - ./store/setup-master/init-store.sql:/docker-entrypoint-initdb.d/init-store.sql:ro
     environment:
       <<: *postgres-env
       POSTGRES_DB: store_service
@@ -133,16 +133,13 @@ services:
       - "127.0.0.1:${STORE1_DB_PORT}:5432"
     volumes:
       - store1-db-data:/var/lib/postgresql/data
-      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
-      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
-      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+      - ./store/setup-master:/setup:ro
+      - ./store/setup-master/init-store.sql:/docker-entrypoint-initdb.d/init-store.sql:ro
     environment:
       <<: *postgres-env
       POSTGRES_DB: store_service
       STORE_CODE: ${STORE1_CODE}
       STORE_NAME: ${STORE1_NAME}
-      STORE_INITIAL_STOCK: ${STORE1_INITIAL_STOCK}
-      STORE_SAFETY_STOCK: ${STORE1_SAFETY_STOCK}
 
   store1:
     <<: *store
@@ -163,16 +160,13 @@ services:
       - "127.0.0.1:${STORE2_DB_PORT}:5432"
     volumes:
       - store2-db-data:/var/lib/postgresql/data
-      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
-      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
-      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+      - ./store/setup-master:/setup:ro
+      - ./store/setup-master/init-store.sql:/docker-entrypoint-initdb.d/init-store.sql:ro
     environment:
       <<: *postgres-env
       POSTGRES_DB: store_service
       STORE_CODE: ${STORE2_CODE}
       STORE_NAME: ${STORE2_NAME}
-      STORE_INITIAL_STOCK: ${STORE2_INITIAL_STOCK}
-      STORE_SAFETY_STOCK: ${STORE2_SAFETY_STOCK}
 
   store2:
     <<: *store

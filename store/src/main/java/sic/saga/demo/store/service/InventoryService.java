@@ -44,16 +44,18 @@ public class InventoryService {
     private final InventoryRepository inventory;
     private final StockMovementRepository movements;
     private final ReservationRepository reservations;
+    private final SaleLedger sales;
 
     public InventoryService(StoreProperties properties, StoreRepository stores, ProductRepository products,
                             InventoryRepository inventory, StockMovementRepository movements,
-                            ReservationRepository reservations) {
+                            ReservationRepository reservations, SaleLedger sales) {
         this.properties = properties;
         this.stores = stores;
         this.products = products;
         this.inventory = inventory;
         this.movements = movements;
         this.reservations = reservations;
+        this.sales = sales;
     }
 
     /** A sale at the counter. May use all the stock, including the safety stock. */
@@ -64,9 +66,6 @@ public class InventoryService {
         if (sale.getSaleId() == null || sale.getItems() == null || sale.getItems().isEmpty()) {
             throw new StoreException("A sale needs a saleId and at least one item");
         }
-        if (movements.existsByTransactionIdAndReason(sale.getSaleId(), StockMovement.Reason.SALE)) {
-            return;
-        }
         // Sorted, so that two sales always lock the products in the same order
         Map<String, BigDecimal> quantities = new TreeMap<>();
         for (SaleRequest.Item item : sale.getItems()) {
@@ -75,7 +74,15 @@ public class InventoryService {
             }
             quantities.merge(item.getSku(), item.getQuantity(), BigDecimal::add);
         }
-        quantities.forEach((sku, quantity) -> take(sku, quantity, StockMovement.Reason.SALE, sale.getSaleId()));
+        Store store = ownStore();
+        sales.lock(store);
+        if (movements.existsByTransactionIdAndReason(sale.getSaleId(), StockMovement.Reason.SALE)) {
+            return;
+        }
+        Map<Product, BigDecimal> lines = new LinkedHashMap<>();
+        quantities.forEach((sku, quantity) -> lines.put(requireProduct(sku), quantity));
+        Long id = sales.record(store, sale, lines);
+        lines.forEach((product, quantity) -> take(product, quantity, StockMovement.Reason.SALE, sale.getSaleId(), id));
     }
 
     /** Stock leaving (positive) or entering (negative) this store for other reasons. */
@@ -87,7 +94,7 @@ public class InventoryService {
             }
             quantities.merge(m.getSku(), m.getQuantity(), BigDecimal::add);
         }
-        quantities.forEach((sku, quantity) -> take(sku, quantity, StockMovement.Reason.ADJUSTMENT, null));
+        quantities.forEach((sku, quantity) -> take(requireProduct(sku), quantity, StockMovement.Reason.ADJUSTMENT, null, null));
     }
 
     /**
@@ -107,7 +114,7 @@ public class InventoryService {
         boolean enough = stock.isPresent()
                 && stock.get().getQtyOnHand().subtract(stock.get().getSafetyStock()).compareTo(quantity) >= 0;
         if (enough) {
-            move(stock.get(), quantity.negate(), StockMovement.Reason.ONLINE_RESERVATION, transactionId);
+            move(stock.get(), quantity.negate(), StockMovement.Reason.ONLINE_RESERVATION, transactionId, null);
         }
         reservations.save(new Reservation(transactionId, product, quantity,
                 enough ? Reservation.Status.RESERVED : Reservation.Status.REJECTED));
@@ -128,7 +135,7 @@ public class InventoryService {
         if (!previous.isPresent()) {
             reservations.save(new Reservation(transactionId, product, BigDecimal.ZERO, Reservation.Status.RELEASED));
         } else if (previous.get().getStatus() == Reservation.Status.RESERVED) {
-            move(stock.get(), previous.get().getQty(), StockMovement.Reason.RESERVATION_RELEASE, transactionId);
+            move(stock.get(), previous.get().getQty(), StockMovement.Reason.RESERVATION_RELEASE, transactionId, null);
             previous.get().setStatus(Reservation.Status.RELEASED);
         }
     }
@@ -165,20 +172,21 @@ public class InventoryService {
         movements.findById(movementId).ifPresent(m -> m.setPublishedAt(Instant.now()));
     }
 
-    private void take(String sku, BigDecimal quantity, StockMovement.Reason reason, UUID transactionId) {
-        Product product = products.findBySku(sku);
-        Inventory stock = Optional.ofNullable(product).flatMap(p -> inventory.lock(ownStore(), p))
-                .orElseThrow(() -> new StoreException("Unknown product " + sku));
-        if (stock.getQtyOnHand().compareTo(quantity) < 0) {
-            throw new StoreException("Not sufficient stock for product " + sku);
-        }
-        move(stock, quantity.negate(), reason, transactionId);
+    private void take(Product product, BigDecimal quantity, StockMovement.Reason reason, UUID transactionId, Long saleId) {
+        Inventory stock = inventory.lock(ownStore(), product)
+                .filter(i -> i.getQtyOnHand().compareTo(quantity) >= 0)
+                .orElseThrow(() -> new StoreException("Not sufficient stock for product " + product.getSku()));
+        move(stock, quantity.negate(), reason, transactionId, saleId);
+    }
+
+    private Product requireProduct(String sku) {
+        return Optional.ofNullable(products.findBySku(sku)).orElseThrow(() -> new StoreException("Unknown product " + sku));
     }
 
     /** The movement is saved in the same transaction as the stock: both happen or neither does. */
-    private void move(Inventory stock, BigDecimal delta, StockMovement.Reason reason, UUID transactionId) {
+    private void move(Inventory stock, BigDecimal delta, StockMovement.Reason reason, UUID transactionId, Long saleId) {
         stock.move(delta);
-        movements.save(new StockMovement(stock, delta, reason, transactionId));
+        movements.save(new StockMovement(stock, delta, reason, transactionId, saleId));
     }
 
     private StockEvent event(List<StockLevel> levels, StockEvent.Movement movement) {

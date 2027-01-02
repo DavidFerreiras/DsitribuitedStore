@@ -130,10 +130,12 @@ Each service has its own database, and references between services use business 
 \midrule
 Inventory & Each location & Stock service, read only \\
 Stock movements & Each location & Stock service \\
+Local sales and their payments & Each store & None \\
+Customers & Common initial data & One copy per location \\
 Stock held for an online order & The location that holds it & Stock service records where it is \\
 Reservation requests & Stock service & None \\
-SAGA log & Order service & None \\
-Payments and cards & Payment service & None \\
+Online orders (SAGA log) & Order service & None \\
+Online payments and cards & Payment service & None \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -192,6 +194,8 @@ When a store doesn't answer a reserve command, it isn't possible to know if it r
 
 \subsection{Local sales}
 \code{POST /store-service/sale} uses only the database of the store. It works, and the service can even start, without the broker and the stock service. The sale has an id chosen by the till, so repeating a request after a failure doesn't sell twice. Online reservations and local sales lock the same inventory row, so the same unit is never sold twice.
+
+A sale is written in the tables of the retail model: a header in \code{sales}, with the next number of the store, one row per product in \code{sale\_items}, the payment in \code{payments} and the movements in \code{stock\_movements}, which refer to the sale. Everything happens in the transaction that changes the stock, so a sale refused for lack of stock leaves nothing behind. The prices and the 23\% VAT follow the rules of the data provided. The payment method is cash unless the request says otherwise, and the payment service isn't used.
 
 \subsection{Synchronisation}
 Synchronisation uses the transactional outbox pattern~\cite{b4}. Each stock change and its movement are written in the same local transaction, so neither can exist without the other. A job sends the movements that haven't been published, and marks each one only after the broker confirms it. While the store is offline the movements accumulate in its database, and they are sent when the connection returns. If the store fails between sending and marking, the movement is sent again, and the stock service ignores the repetition.
@@ -260,9 +264,11 @@ A single \code{docker-compose.yml} describes the system: the broker, headquarter
 The SQL scripts were changed as follows:
 \begin{itemize}
     \item \textbf{Stock:} the tables for reservations, the version of each inventory row and the type of location were added. The initial stores and stock were removed, because this data now arrives from its owners.
-    \item \textbf{Store:} the tables for movements and reservations were added. A new script leaves in each database only the location that owns it.
+    \item \textbf{Store:} the retail model and the data provided are used without changes. A third script adds the version of each inventory row, the columns that control the publication of movements, and the reservations. A fourth runs the other three and keeps in each database only the data of its location.
     \item \textbf{Order:} the log stores the complete order, the reason of a failure and the time of the last change.
 \end{itemize}
+
+\textbf{Initial data.} Each store starts with its past sales, whose movements are also sent to the stock service. The data is generated with random values, so the script fixes the seed, and all locations have the same customers. Headquarters isn't in the data, and its initial stock is set in the configuration. The data also has a third store, \code{ST-003}, which isn't deployed.
 
 \textbf{Adding a store.} The services and variables of an existing store are copied in \code{docker-compose.yml} and \code{.env}, with a new code and new ports. The store registers itself in the stock service.
 
@@ -272,6 +278,7 @@ Some faults prevented the system from working and had to be corrected. Those of 
 \begin{itemize}
     \item \textbf{Store:} two controllers declared the same endpoints, so the service didn't start. The API key was fixed in the code, ignoring the configuration.
     \item \textbf{Store:} both versions of the SQL scripts ran in the container, which duplicated the global prices.
+    \item \textbf{Store:} the price of a store was ignored when there was a global price, although the data has lower prices for \code{ST-002}.
     \item \textbf{Order:} the payment requests had no API key, so all of them were refused with 401.
     \item \textbf{Order:} a product was considered available only if its free stock was exactly equal to the quantity ordered.
     \item \textbf{Configuration:} the ports of several services and databases were the same.
@@ -281,16 +288,18 @@ Some faults prevented the system from working and had to be corrected. Those of 
 \label{sec:tests}
 
 \subsection{Environment}
-The services were run as separate processes on one machine, with PostgreSQL~16 and RabbitMQ~3.12: headquarters with 50 units of each product, \code{ST-001} with 100 and \code{ST-002} with 120. The safety stock was 10 units at each store and zero at headquarters.
+The services were run as separate processes on one machine, with PostgreSQL~16 and RabbitMQ~3.12: headquarters with 50 units of each product, and \code{ST-001} and \code{ST-002} with the data provided, which is 100 units minus the past sales. The safety stock was 10 units at each store and zero at headquarters.
 
 \subsection{Automated tests}
-There are 43 automated tests: 21 in the stock service, 14 in the store service and 8 in the payment service. All of them pass. They cover the order in which locations are tried, refusals, lost answers, repeated requests, old events, the safety stock and refunds. The order service has no automated tests, and was verified through the scenarios below.
+There are 47 automated tests: 21 in the stock service, 18 in the store service and 8 in the payment service. All of them pass. They cover the order in which locations are tried, refusals, lost answers, repeated requests, old events, the safety stock, the records of a sale and refunds. The order service has no automated tests, and was verified through the scenarios below.
 
 \subsection{API tests}
-The Postman collection has 24 requests with 40 checks, all successful. It uses an environment with the configurable values, such as the ports. It covers all the endpoints of the stock service, a local sale followed by its synchronisation, a completed order and an order with the payment refused.
+The Postman collection has 25 requests with 41 checks, all successful. It uses an environment with the configurable values, such as the ports. It covers all the endpoints of the stock service, a local sale followed by its synchronisation, a completed order and an order with the payment refused.
 
 \subsection{Concurrency}
-We sent 120 reservations of 4 units and 60 local sales of 3 units of the same product, with 40 requests at a time. The system accepted 61 reservations and 4 sales. The 244 reserved units were exactly those held by the locations (48, 88 and 108), and no stock became negative. The slowest reservation took 2.07~s. At the end, the overview was equal to the stock of every location.
+We sent 120 reservations of 4 units and 60 local sales of 3 units of the same product, with 40 requests at a time. The system accepted 56 reservations and 4 sales. The 224 reserved units were exactly those held by the locations (48, 88 and 88), and no stock became negative. The slowest reservation took 1.93~s. At the end, the overview was equal to the stock of every location.
+
+In another test, 40 sales of two products competed with 24 reservations of the same products. The sale numbers had no gaps, the total of each sale was equal to its items and to its payment, and the stock was equal to the initial stock plus the movements. Eight simultaneous requests for the same sale recorded it once.
 
 \subsection{Partitions and failures}
 Table~\ref{tab:failures} summarises the scenarios. In all of them the stock, the payments and the overview were correct at the end.
@@ -305,7 +314,7 @@ Table~\ref{tab:failures} summarises the scenarios. In all of them the stock, the
 \midrule
 Broker stopped & The store sold normally. The online order was refused, and the queries returned the last synchronised stock & The sale reached the stock service without intervention \\
 Store restarted without broker & The service started and sold & The sale was synchronised \\
-Headquarters frozen & The order was served by \code{ST-002} in 1.55~s, the time of waiting for headquarters & The stock of headquarters didn't change \\
+Headquarters frozen & The order was served by \code{ST-001} in 1.55~s, the time of waiting for headquarters & The stock of headquarters didn't change \\
 Payment service frozen, then stock service killed & The order failed after 30~s and its SAGA stayed in \code{PAYMENT\_FAIL} & The payment, executed late, was refunded once, and the stock was released \\
 Order service killed during a payment & The client lost the connection & The SAGA was recovered: one payment, one refund, stock released \\
 Store killed before a release & The release stayed pending & The store received it, and its stock returned to the initial value \\
@@ -333,7 +342,8 @@ In terms of the trade-off between local autonomy and global consistency, the sys
     \item A store that is offline delays every reservation by the query timeout.
     \item If the database of a store is recreated alone, its versions restart, and the stock service ignores it until they exceed the previous ones.
     \item API keys and passwords are static and stored in text files, as in Series~\#3, and the stock service requires no key.
-    \item Customers and the payment of local sales aren't implemented.
+    \item The customers exist only as initial data: there is no operation to list or register them.
+    \item Online orders are kept in the SAGA log, and not in the \code{sales} table.
 \end{itemize}
 Possible improvements are a replicated broker, excluding from the queries the stores that haven't communicated recently, and a service to manage secrets.
 

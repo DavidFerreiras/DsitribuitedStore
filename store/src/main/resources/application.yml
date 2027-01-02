@@ -33,5 +33,6 @@ app:
   store:
     code: ${STORE_CODE:ST-001}            # the only location this instance may change
     location-type: ${STORE_TYPE:STORE}    # STORE or HQ. Headquarters makes no local sales
+    tax-rate-pct: ${STORE_TAX_RATE_PCT:23}
     sync-interval-ms: ${STORE_SYNC_INTERVAL_MS:2000}
     snapshot-interval-ms: ${STORE_SNAPSHOT_INTERVAL_MS:60000}

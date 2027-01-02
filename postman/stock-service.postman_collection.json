@@ -294,6 +294,31 @@
           }
         },
         {
+          "name": "Where the next reservation must go",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "// one unit more than headquarters has: goes to the store with the most stock",
+                  "const all = pm.response.json();",
+                  "const hq = all.find(s => s.locationType === 'HQ');",
+                  "const best = all.filter(s => s.locationType !== 'HQ').sort((a, b) => b.available - a.available || a.storeCode.localeCompare(b.storeCode))[0];",
+                  "pm.environment.set('moreThanHq', hq.available + 1);",
+                  "pm.environment.set('bestStore', best.storeCode);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{stockUrl}}/stock-service/inventory/product/{{sku}}?live=true"
+          }
+        },
+        {
           "name": "Reserve more than headquarters has",
           "event": [
             {
@@ -305,7 +330,7 @@
                   "const r = pm.response.json();",
                   "pm.test('reserved at the store with the most stock', () => {",
                   "  pm.expect(r.reserved).to.be.true;",
-                  "  pm.expect(r.allocations[0].storeCode).to.eql(pm.environment.get('store2Code'));",
+                  "  pm.expect(r.allocations[0].storeCode).to.eql(pm.environment.get('bestStore'));",
                   "});"
                 ]
               }
@@ -331,14 +356,14 @@
             "url": "{{stockUrl}}/stock-service/reservations",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"transactionId\": \"{{transactionId}}\",\n  \"items\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": 60\n    }\n  ]\n}",
+              "raw": "{\n  \"transactionId\": \"{{transactionId}}\",\n  \"items\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": {{moreThanHq}}\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Expects the initial stock of the .env file and STOCK_STORE_FALLBACK=true."
+            "description": "Expects STOCK_STORE_FALLBACK=true and a store with more stock than headquarters."
           }
         },
         {
@@ -460,6 +485,15 @@
                 "exec": [
                   "pm.test('status 200', () => pm.response.to.have.status(200));",
                   "pm.environment.set('qtyBefore', pm.response.json().find(s => s.sku === pm.environment.get('sku')).qtyOnHand);"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 5000); // the releases of the previous folder run in the background"
                 ]
               }
             }
