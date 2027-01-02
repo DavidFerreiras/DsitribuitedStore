@@ -26,3 +26,9 @@ replay_pid*
 
 # removes the data directory contained in the microservices
 **/data/
+
+# secrets of each machine
+.env
+
+# build output
+customer/target/

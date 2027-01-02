@@ -80,6 +80,10 @@ public class PaymentService {
     public Payment createPayment(String creditCard, BigDecimal amount, String issuer, String transaction) {
         CreditCard card = creditCardRepository.findByCardNumber(creditCard);
 
+        if (card == null) {
+            throw new PaymentException("Unknown card");
+        }
+
         // payment check
         if (amount.compareTo(BigDecimal.ZERO) > 0) {
             if(!isValidPayment(card, transaction, amount)){

@@ -25,6 +25,23 @@ public class MessagingConfig {
     public static final String EVENTS_QUEUE = "stock.events";
     public static final String EVENTS_DEAD_LETTER_QUEUE = "stock.events.dlq";
 
+    /** Customers registered at the stores, for the customer service. */
+    public static final String CUSTOMERS_QUEUE = "customer.events";
+    public static final String CUSTOMERS_DEAD_LETTER_QUEUE = "customer.events.dlq";
+
+    @Bean
+    public Queue customerEventsQueue() {
+        return QueueBuilder.durable(CUSTOMERS_QUEUE)
+                .deadLetterExchange("")
+                .deadLetterRoutingKey(CUSTOMERS_DEAD_LETTER_QUEUE)
+                .build();
+    }
+
+    @Bean
+    public Queue customerEventsDeadLetterQueue() {
+        return QueueBuilder.durable(CUSTOMERS_DEAD_LETTER_QUEUE).build();
+    }
+
     @Bean
     public DirectExchange storeCommandsExchange() {
         return new DirectExchange(COMMANDS_EXCHANGE);

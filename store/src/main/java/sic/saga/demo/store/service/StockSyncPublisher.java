@@ -8,6 +8,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import sic.saga.demo.store.config.MessagingConfig;
+import sic.saga.demo.store.messaging.CustomerEvent;
 import sic.saga.demo.store.messaging.StockEvent;
 
 import java.util.Map;
@@ -17,20 +18,22 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Synchronises the stock of this store with the stock service. While the broker
- * can't be reached the movements stay in the database, and are sent when it returns.
+ * Synchronises this store: its stock with the stock service and its customers with
+ * the customer service. While the broker can't be reached they stay in the database, and are sent when it returns.
  */
 @Component
 public class StockSyncPublisher {
     private final Logger __logger = LoggerFactory.getLogger(getClass());
 
     private final InventoryService inventory;
+    private final CustomerService customers;
     private final RabbitTemplate rabbit;
     private boolean online = true;
     private boolean snapshotPending = true;
 
-    public StockSyncPublisher(InventoryService inventory, RabbitTemplate rabbit) {
+    public StockSyncPublisher(InventoryService inventory, CustomerService customers, RabbitTemplate rabbit) {
         this.inventory = inventory;
+        this.customers = customers;
         this.rabbit = rabbit;
     }
 
@@ -39,16 +42,20 @@ public class StockSyncPublisher {
         snapshotPending = true;
     }
 
-    @Scheduled(fixedDelayString = "${app.store.sync-interval-ms:2000}")
+    @Scheduled(fixedDelayString = "${app.store.sync-interval-ms:2000}", initialDelayString = "${app.store.sync-interval-ms:2000}")
     public void synchronise() {
         try {
             Map<Long, StockEvent> events = inventory.unpublishedEvents();
             for (Map.Entry<Long, StockEvent> e : events.entrySet()) {
-                publish(e.getValue());
+                publish(MessagingConfig.EVENTS_QUEUE, e.getValue());
                 inventory.markPublished(e.getKey());
             }
+            for (Map.Entry<Long, CustomerEvent> e : customers.unpublished().entrySet()) {
+                publish(MessagingConfig.CUSTOMERS_QUEUE, e.getValue());
+                customers.markPublished(e.getKey());
+            }
             if (snapshotPending) {
-                publish(inventory.snapshot());
+                publish(MessagingConfig.EVENTS_QUEUE, inventory.snapshot());
                 snapshotPending = false;
             }
             if (!online) {
@@ -65,9 +72,9 @@ public class StockSyncPublisher {
     }
 
     /** Returns only after the broker has the event stored in the queue. */
-    private void publish(StockEvent event) {
+    private void publish(String queue, Object event) {
         CorrelationData confirmation = new CorrelationData(UUID.randomUUID().toString());
-        rabbit.convertAndSend("", MessagingConfig.EVENTS_QUEUE, event, confirmation);
+        rabbit.convertAndSend("", queue, event, confirmation);
         try {
             CorrelationData.Confirm confirm = confirmation.getFuture().get(5, TimeUnit.SECONDS);
             if (!confirm.isAck() || confirmation.getReturnedMessage() != null) {

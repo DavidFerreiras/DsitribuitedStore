@@ -28,6 +28,7 @@ import javax.persistence.Entity;
 import javax.persistence.Id;
 import javax.persistence.Table;
 import java.time.ZonedDateTime;
+import java.util.UUID;
 
 
 @Entity
@@ -35,6 +36,8 @@ import java.time.ZonedDateTime;
 public class SagaLog {
     @Id
     String id;
+    @Column(name = "customer_id")
+    private UUID customerId;
     int state;
 
     @Column(name = "orderinfo")
@@ -80,6 +83,10 @@ public class SagaLog {
         this.createdAt = createdAt;
     }
 
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
     public String getId() {
         return id;
     }
@@ -108,8 +115,9 @@ public class SagaLog {
         this.orderInfo = orderInfo;
     }
 
-    public SagaLog(String id, int state, String orderinfo) {
+    public SagaLog(String id, UUID customerId, int state, String orderinfo) {
         this.id = id;
+        this.customerId = customerId;
         this.state = state;
         this.orderInfo = orderinfo;
         this.createdAt = ZonedDateTime.now();

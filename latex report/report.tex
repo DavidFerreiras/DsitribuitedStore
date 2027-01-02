@@ -60,6 +60,7 @@ The requirements that shaped the solution are:
     \item the stock service has an overview of the stock at each location, and headquarters (HQ) is a location that makes no local sales;
     \item each store sells its local stock even without connectivity, and the stock is reconciled when connectivity returns;
     \item local sales don't use the payment service;
+    \item each store registers its customers, and HQ has an overview of all of them;
     \item online sales depend on the stock and payment services, and not on a specific store;
     \item all configuration comes from environment variables.
 \end{itemize}
@@ -81,8 +82,10 @@ We added one rule of our own: only the location that owns the data can write or 
   cli/.style={align=center},
   a/.style={-{Stealth[length=2mm]}},
   ev/.style={-{Stealth[length=2mm]}, dashed}]
-  \node[cli] (client) at (0,0) {Online\\client};
+  \node[cli] (client) at (0,0) {Online\\shop};
   \node[svc] (order) at (3,0) {Order service\\(SAGA)};
+  \node[svc] (cust) at (3,2.3) {Customer\\service};
+  \node[q] (cevt) at (11,2.9) {\code{customer.events}};
   \node[svc] (pay) at (3,-2.3) {Payment\\service};
   \node[svc] (stock) at (7.3,0) {Stock service};
   \node[db] (sdb) at (7.3,-2.3) {Overview};
@@ -95,6 +98,9 @@ We added one rule of our own: only the location that owns the data can write or 
   \node[db] (d1) at (16.8,0) {ST-001};
   \node[db] (d2) at (16.8,-1.7) {ST-002};
   \draw[a] (client) -- (order);
+  \draw[a] (client) |- node[above,pos=0.75,align=center] {register,\\sign in} (cust);
+  \draw[ev] (hq.north) |- (cevt.east);
+  \draw[ev] (cevt.west) -| ([xshift=1.2cm]cust.east) -- (cust.east);
   \draw[a] (order) -- node[above,align=center] {reserve,\\release} (stock);
   \draw[a] (order) -- node[right] {pay, refund} (pay);
   \draw (stock) -- (sdb);
@@ -108,12 +114,12 @@ We added one rule of our own: only the location that owns the data can write or 
   \draw[ev] (evt.west) -- (stock.east);
   \draw (hq) -- (d0); \draw (s1) -- (d1); \draw (s2) -- (d2);
 \end{tikzpicture}
-\caption{Architecture. Solid arrows are requests and commands, dashed arrows are stock events. The order and payment services also have their own databases, and the queue with the replies of the stores isn't shown.}
+\caption{Architecture. Solid arrows are requests and commands, dashed arrows are events. The order, payment and customer services also have their own databases. Every store sends its customers as headquarters does. The queue with the replies of the stores and the catalogue requests of the shop aren't shown.}
 \label{fig:arch}
 \end{figure*}
 
 \subsection{Services}
-Fig.~\ref{fig:arch} shows the services. The \textbf{store service} owns the stock of one location. The same code runs once per location, headquarters included, each with its own database. The \textbf{stock service} keeps the overview and reserves stock for online orders. The \textbf{order service} runs the SAGA of each online order. The \textbf{payment service} handles online payments and refunds.
+Fig.~\ref{fig:arch} shows the services. The \textbf{store service} owns the stock of one location. The same code runs once per location, headquarters included, each with its own database. The \textbf{stock service} keeps the overview and reserves stock for online orders. The \textbf{order service} runs the SAGA of each online order. The \textbf{payment service} handles online payments and refunds. The \textbf{customer service} keeps the accounts and the overview of all customers. The \textbf{online shop} is a web application for the customers.
 
 Treating headquarters as one more store service, configured with \code{STORE\_TYPE=HQ}, avoids a special case: its stock is synchronised and reserved like that of any store. The only difference is that it refuses local sales.
 
@@ -131,7 +137,7 @@ Each service has its own database, and references between services use business 
 Inventory & Each location & Stock service, read only \\
 Stock movements & Each location & Stock service \\
 Local sales and their payments & Each store & None \\
-Customers & Common initial data & One copy per location \\
+Customers & The store where they registered, or the customer service if online & Customer service has all \\
 Stock held for an online order & The location that holds it & Stock service records where it is \\
 Reservation requests & Stock service & None \\
 Online orders (SAGA log) & Order service & None \\
@@ -145,6 +151,7 @@ The order service calls the stock and payment services by HTTP, because it needs
 \begin{itemize}
     \item \code{store.commands} is an exchange. Each store has its own queue, bound to its code and to the key \code{ALL}, so a command can reach one store or all of them. The answers return to a private queue of the stock service, matched by a correlation id.
     \item \code{stock.events} is a durable queue where the locations publish their stock changes.
+    \item \code{customer.events} is a durable queue where the locations publish the customers they register.
 \end{itemize}
 With queues, the stock service doesn't need the address of any store, and the events wait in the queue while the stock service is down.
 
@@ -162,6 +169,7 @@ The original service changed the inventory of any store directly in its own data
 \midrule
 \code{GET /inventory/\allowbreak product/\{sku\}} & Stock of a product at every location \\
 \code{GET /inventory/\allowbreak store/\{code\}} & Stock of a location \\
+\code{GET /catalog} & Products with price and availability \\
 \code{POST /reservations} & Reserve the products of an order \\
 \code{GET /reservations/\{id\}} & State of a reservation \\
 \code{DELETE /reservations/\{id\}} & Release a reservation \\
@@ -207,7 +215,7 @@ A reservation takes the stock from the inventory immediately, and a release retu
 
 \section{Order Service}
 \label{sec:order}
-The SAGA keeps the seven states of the previous series (Fig.~\ref{fig:saga}), and its id is now the transaction id used by the stock and payment services. Four aspects changed.
+The SAGA keeps the seven states of the previous series (Fig.~\ref{fig:saga}), and its id is now the transaction id used by the stock and payment services. The aspects below changed. The association of orders with customers is in Section~\ref{sec:customers}.
 
 \begin{figure}[t]
 \centering
@@ -255,17 +263,39 @@ The endpoints, the messages and the data model didn't change. The changes make t
 
 \textbf{Configuration.} The port, the database, the API key and the log level come from environment variables. The database is published on port 5434, because port 8082 is used by the stock service.
 
-\textbf{Tests.} Eight automated tests cover payments, refunds and the API key. Run against the original code, three of them fail: the refund that doesn't match, the repeated refund and the public health check.
+\textbf{Unknown card.} A payment with a card that doesn't exist caused an internal error. It is now refused with a 400, as any other invalid payment.
+
+\textbf{Tests.} Nine automated tests cover payments, refunds, the unknown card and the API key. The first eight were run against the original code and three of them fail: the refund that doesn't match, the repeated refund and the public health check.
+
+\section{Customers and Online Shop}
+\label{sec:customers}
+
+\subsection{Accounts and authentication}
+The customer service registers customers and signs them in. Passwords are stored with BCrypt, and a wrong password and an unknown e-mail get the same answer. The service returns a JSON Web Token signed with HMAC-SHA256, which contains the id of the customer and expires after a configurable time.
+
+The order service validates the token by itself, with the secret that both services receive by configuration. An order therefore doesn't depend on the customer service being available. The cost is that a token can't be cancelled before it expires.
+
+\subsection{Orders of a customer}
+Creating an order requires a token, and the id of the customer is taken from it and never from the body of the request. It is saved in the SAGA log, in a mandatory column. A customer can list and read only their own orders, and gets a 404 for any other, which doesn't reveal that it exists.
+
+The order service also stopped trusting the prices sent by the client. It asks the stock service for the name and price of each product. The prices belong to the locations, and arrive at the stock service in the same events as the stock. Online sales use the price of headquarters plus VAT.
+
+\subsection{Customers of the stores}
+A store registers customers in its own database, so this works without connectivity. They are sent to the customer service with the same outbox technique as the stock movements, which gives headquarters the overview of all customers. A person registered at a store can open an online account by giving the same e-mail and tax number (NIF), and keeps the same identifier.
+
+\subsection{Online shop}
+The shop is a React application with the catalogue, the product page with the availability at each location, the basket, the account, the payment and the history of orders. It is served by nginx, which is also the only entrance from the browser to the services. Only the operations that the shop needs are exposed, so the reservations and the list of customers can't be reached from outside. The attempts to register and sign in are limited by address. The token is kept in the local storage of the browser, so the customer stays signed in between visits, for 7 days by default. A script injected in the page could read it there, which is why nginx sends a policy that only allows the scripts of the shop.
 
 \section{Configuration and Deployment}
 \label{sec:config}
-A single \code{docker-compose.yml} describes the system: the broker, headquarters, two stores, the three other services and one database for each. All values come from a \code{.env} file, for which \code{.env.example} is the model. One \code{Dockerfile} builds every service, with the module as an argument. The stores depend only on their own database, and not on the broker, which reflects their autonomy.
+A single \code{docker-compose.yml} describes the system: the broker, headquarters, two stores, the four other services with one database for each, and the shop. All values come from a \code{.env} file, which isn't in the repository. The file \code{.github/ci.env}, used in the automated tests, is the model. One \code{Dockerfile} builds every Java service, with the module as an argument. The secrets of the customer service have no default value, so the system doesn't start without them. The stores depend only on their own database, and not on the broker, which reflects their autonomy.
 
 The SQL scripts were changed as follows:
 \begin{itemize}
     \item \textbf{Stock:} the tables for reservations, the version of each inventory row and the type of location were added. The initial stores and stock were removed, because this data now arrives from its owners.
     \item \textbf{Store:} the retail model and the data provided are used without changes. A third script adds the version of each inventory row, the columns that control the publication of movements, and the reservations. A fourth runs the other three and keeps in each database only the data of its location.
-    \item \textbf{Order:} the log stores the complete order, the reason of a failure and the time of the last change.
+    \item \textbf{Order:} the log stores the complete order, the reason of a failure, the time of the last change and the customer.
+    \item \textbf{Customer:} a new database with a single table, where the e-mail and the NIF are unique.
 \end{itemize}
 
 \textbf{Initial data.} Each store starts with its past sales, whose movements are also sent to the stock service. The data is generated with random values, so the script fixes the seed, and all locations have the same customers. Headquarters isn't in the data, and its initial stock is set in the configuration. The data also has a third store, \code{ST-003}, which isn't deployed.
@@ -291,10 +321,12 @@ Some faults prevented the system from working and had to be corrected. Those of 
 The services were run as separate processes on one machine, with PostgreSQL~16 and RabbitMQ~3.12: headquarters with 50 units of each product, and \code{ST-001} and \code{ST-002} with the data provided, which is 100 units minus the past sales. The safety stock was 10 units at each store and zero at headquarters.
 
 \subsection{Automated tests}
-There are 47 automated tests: 21 in the stock service, 18 in the store service and 8 in the payment service. All of them pass. They cover the order in which locations are tried, refusals, lost answers, repeated requests, old events, the safety stock, the records of a sale and refunds. The order service has no automated tests, and was verified through the scenarios below.
+There are 63 automated tests: 22 in the stock service, 20 in the store service, 9 in the payment service, 7 in the customer service and 5 in the order service. All of them pass. They cover the order in which locations are tried, refusals, lost answers, repeated requests, old events, the safety stock, the records of a sale, refunds, accounts, and access to the orders of other customers. The steps of the SAGA were verified through the scenarios below.
 
 \subsection{API tests}
-The Postman collection has 25 requests with 41 checks, all successful. It uses an environment with the configurable values, such as the ports. It covers all the endpoints of the stock service, a local sale followed by its synchronisation, a completed order and an order with the payment refused.
+There are two Postman collections, with 75 checks in total, all successful. They use an environment with the configurable values, such as the ports. The first covers the stock service and a local sale followed by its synchronisation. The second covers accounts, customers registered at a store, a completed order, an order with the payment refused, and attempts to order without a token or to read the order of another customer.
+
+The shop was tested in a real browser against the running services: registration, basket, a refused payment, a completed order, the list of orders and signing out.
 
 \subsection{Concurrency}
 We sent 120 reservations of 4 units and 60 local sales of 3 units of the same product, with 40 requests at a time. The system accepted 56 reservations and 4 sales. The 224 reserved units were exactly those held by the locations (48, 88 and 88), and no stock became negative. The slowest reservation took 1.93~s. At the end, the overview was equal to the stock of every location.
@@ -318,6 +350,8 @@ Headquarters frozen & The order was served by \code{ST-001} in 1.55~s, the time 
 Payment service frozen, then stock service killed & The order failed after 30~s and its SAGA stayed in \code{PAYMENT\_FAIL} & The payment, executed late, was refunded once, and the stock was released \\
 Order service killed during a payment & The client lost the connection & The SAGA was recovered: one payment, one refund, stock released \\
 Store killed before a release & The release stayed pending & The store received it, and its stock returned to the initial value \\
+Customer service stopped & A customer already signed in completed an order & Registration and sign-in worked again \\
+Broker stopped while a store registers a customer & The store registered the customer & The customer reached the customer service \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -342,7 +376,8 @@ In terms of the trade-off between local autonomy and global consistency, the sys
     \item A store that is offline delays every reservation by the query timeout.
     \item If the database of a store is recreated alone, its versions restart, and the stock service ignores it until they exceed the previous ones.
     \item API keys and passwords are static and stored in text files, as in Series~\#3, and the stock service requires no key.
-    \item The customers exist only as initial data: there is no operation to list or register them.
+    \item The e-mail of a customer isn't confirmed, and there is no password recovery.
+    \item The customers who register online aren't sent to the stores.
     \item Online orders are kept in the SAGA log, and not in the \code{sales} table.
 \end{itemize}
 Possible improvements are a replicated broker, excluding from the queries the stores that haven't communicated recently, and a service to manage secrets.

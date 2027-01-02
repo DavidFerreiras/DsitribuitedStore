@@ -93,6 +93,7 @@ services:
       STOCK_DB_USER: ${DB_USER}
       STOCK_DB_PASSWORD: ${DB_PASSWORD}
       STOCK_STORE_FALLBACK: ${STOCK_STORE_FALLBACK}
+      STORE_TAX_RATE_PCT: ${STORE_TAX_RATE_PCT}
       STOCK_QUERY_TIMEOUT_MS: ${STOCK_QUERY_TIMEOUT_MS}
       STOCK_COMMAND_TIMEOUT_MS: ${STOCK_COMMAND_TIMEOUT_MS}
       STOCK_RESERVE_DEADLINE_MS: ${STOCK_RESERVE_DEADLINE_MS}
@@ -247,11 +248,54 @@ services:
       STOCK_SERVICE_URL: http://stock:8080
       PAYMENT_SERVICE_URL: http://payment:8080
       PAYMENT_API_KEY: ${PAYMENT_API_KEY}
+      JWT_SECRET: ${JWT_SECRET:?Add JWT_SECRET to the .env file (at least 32 characters)}
       ORDER_CONNECT_TIMEOUT_MS: ${ORDER_CONNECT_TIMEOUT_MS}
       ORDER_READ_TIMEOUT_MS: ${ORDER_READ_TIMEOUT_MS}
       ORDER_SAGA_RECOVERY_INTERVAL_MS: ${ORDER_SAGA_RECOVERY_INTERVAL_MS}
       ORDER_SAGA_STALE_AFTER_MS: ${ORDER_SAGA_STALE_AFTER_MS}
       LOG_LEVEL: ${LOG_LEVEL}
+
+  customer-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${CUSTOMER_DB_PORT:-5438}:5432"
+    volumes:
+      - customer-db-data:/var/lib/postgresql/data
+      - ./customer/setup-master:/docker-entrypoint-initdb.d:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: customer_service
+
+  customer:
+    image: sic/customer-service
+    build:
+      context: .
+      args:
+        MODULE: customer
+    restart: unless-stopped
+    depends_on:
+      customer-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CUSTOMER_PORT:-8086}:8080"
+    environment:
+      <<: *rabbitmq-env
+      CUSTOMER_PORT: 8080
+      CUSTOMER_DB_URL: jdbc:postgresql://customer-db:5432/customer_service
+      CUSTOMER_DB_USER: ${DB_USER}
+      CUSTOMER_DB_PASSWORD: ${DB_PASSWORD}
+      CUSTOMER_API_KEY: ${CUSTOMER_API_KEY:?Add CUSTOMER_API_KEY to the .env file}
+      JWT_SECRET: ${JWT_SECRET:?Add JWT_SECRET to the .env file (at least 32 characters)}
+      JWT_MINUTES: ${JWT_MINUTES:-10080}
+
+  # The online shop (React), and the only door from the browser to the services
+  web:
+    image: sic/web
+    build: ./web
+    restart: unless-stopped
+    depends_on: [stock, order, customer]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
 
 volumes:
   rabbitmq-data:
@@ -261,3 +305,4 @@ volumes:
   store2-db-data:
   payment-db-data:
   order-db-data:
+  customer-db-data:

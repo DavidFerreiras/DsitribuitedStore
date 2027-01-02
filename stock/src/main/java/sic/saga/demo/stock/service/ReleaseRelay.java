@@ -30,7 +30,7 @@ public class ReleaseRelay {
         this.properties = properties;
     }
 
-    @Scheduled(fixedDelayString = "${app.stock.release-interval-ms:2000}")
+    @Scheduled(fixedDelayString = "${app.stock.release-interval-ms:2000}", initialDelayString = "${app.stock.release-interval-ms:2000}")
     public void releasePending() {
         reservationLog.rejectAbandoned(Instant.now().minusMillis(2 * properties.getReserveDeadlineMs()));
 

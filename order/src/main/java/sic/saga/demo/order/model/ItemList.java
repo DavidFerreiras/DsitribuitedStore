@@ -25,6 +25,8 @@ package sic.saga.demo.order.model;
 
 public class ItemList {
     private String sku;
+    /** Name and price are filled by the order service. What the client sends is ignored. */
+    private String name;
     private int quantity;
     private float unitPrice;
 
@@ -35,6 +37,14 @@ public class ItemList {
     }
 
     public ItemList() {
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
     }
 
     public int getQuantity() {

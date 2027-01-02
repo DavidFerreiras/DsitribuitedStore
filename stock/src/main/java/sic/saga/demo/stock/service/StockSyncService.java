@@ -48,7 +48,8 @@ public class StockSyncService {
             Store store = registerStore(event);
             for (StockLevel level : event.getStock()) {
                 inventory.applyIfNewer(store.getId(), product(level.getSku(), level.getProductName()).getId(),
-                        level.getQtyOnHand(), level.getSafetyStock(), level.getVersion());
+                        level.getQtyOnHand(), level.getSafetyStock(), level.getVersion(),
+                        level.getPrice() == null ? null : level.getPrice().toPlainString());
             }
             StockEvent.Movement m = event.getMovement();
             if (m != null) {

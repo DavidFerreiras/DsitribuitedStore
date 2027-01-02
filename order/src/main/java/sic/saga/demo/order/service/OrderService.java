@@ -2,20 +2,28 @@ package sic.saga.demo.order.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import sic.saga.demo.order.model.ItemList;
 import sic.saga.demo.order.model.OrderMessage;
 import sic.saga.demo.order.model.OrderResult;
+import sic.saga.demo.order.model.OrderSummary;
 import sic.saga.demo.order.model.SagaLog;
 import sic.saga.demo.order.repository.SagaLogRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.server.ResponseStatusException;
 import sic.saga.demo.order.service.Payment.PaymentService;
+import sic.saga.demo.order.service.Store.DTO.CatalogProduct;
 import sic.saga.demo.order.service.Store.DTO.ReservationResponse;
 import sic.saga.demo.order.service.Store.StockService;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Orchestrates the saga of an online order. The saga id is the transaction id
@@ -59,16 +67,60 @@ public class OrderService {
     @Autowired private PaymentService _paymentService;
     @Autowired private ObjectMapper _mapper;
 
-    public OrderResult doSaga(OrderMessage order) {
-        SagaLog s = init(order);
+    public OrderResult doSaga(OrderMessage order, UUID customerId) {
+        prepare(order);
+        SagaLog s = init(order, customerId);
         Progress progress = new Progress();
         orchestrate(s, order, progress);
         return result(s, progress.reservation);
     }
 
-    /** Returns null when the saga doesn't exist. */
-    public OrderResult getSaga(String sagaId) {
-        return _repo.findById(sagaId).map(s -> result(s, null)).orElse(null);
+    /** Returns null when the order doesn't exist or belongs to another customer. */
+    public OrderResult getSaga(String sagaId, UUID customerId) {
+        return _repo.findByIdAndCustomerId(sagaId, customerId).map(s -> result(s, null)).orElse(null);
+    }
+
+    /** The orders of a customer, newest first. */
+    public List<OrderSummary> orders(UUID customerId) {
+        return _repo.findByCustomerIdOrderByCreatedAtDesc(customerId).stream().map(s -> {
+            try {
+                return new OrderSummary(s.getId(), status(State.fromValue(s.getState())), s.getDetail(),
+                        s.getCreatedAt().toInstant(), _mapper.readValue(s.getOrderInfo(), OrderMessage.class));
+            } catch (IOException e) {
+                throw new IllegalStateException("Order " + s.getId() + " can't be read", e);
+            }
+        }).collect(Collectors.toList());
+    }
+
+    /**
+     * Validates the order and fills the prices from the catalogue. They are stored
+     * with the order, so a refund has the same amount even if the price changes.
+     */
+    private void prepare(OrderMessage order) {
+        if (order.getItemLists() == null || order.getItemLists().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The order has no items");
+        }
+        if (order.getCardid() == null || order.getCardid().trim().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The card is required");
+        }
+        order.setIssuer("SIC Sales");
+        for (ItemList item : order.getItemLists()) {
+            if (item.getSku() == null || item.getQuantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Each item needs a sku and a positive quantity");
+            }
+            CatalogProduct product;
+            try {
+                product = _stockService.product(item.getSku());
+            } catch (RestClientException e) {
+                __logger.error("The prices can't be read: {}", e.getMessage());
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "The catalogue is unavailable. Nothing was charged");
+            }
+            if (product == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown product " + item.getSku());
+            }
+            item.setName(product.getName());
+            item.setUnitPrice(product.getPrice().floatValue());
+        }
     }
 
     /**
@@ -86,11 +138,11 @@ public class OrderService {
         orchestrate(s, _mapper.readValue(s.getOrderInfo(), OrderMessage.class), new Progress());
     }
 
-    public SagaLog init(OrderMessage order) {
+    public SagaLog init(OrderMessage order, UUID customerId) {
         String sagaId = UUID.randomUUID().toString();
         __logger.info("Starting saga {}", sagaId);
         try {
-            return _repo.saveAndFlush(new SagaLog(sagaId, State.START.getValue(), _mapper.writeValueAsString(order)));
+            return _repo.saveAndFlush(new SagaLog(sagaId, customerId, State.START.getValue(), _mapper.writeValueAsString(order)));
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Invalid order", e);
         }
@@ -182,9 +234,12 @@ public class OrderService {
 
     private static OrderResult result(SagaLog s, ReservationResponse reservation) {
         State state = State.fromValue(s.getState());
-        String status = state == State.END ? "Success" : state == State.ERROR ? "Failed" : "Pending";
-        return new OrderResult(status, s.getId(), state.name(), s.getDetail(),
+        return new OrderResult(status(state), s.getId(), state.name(), s.getDetail(),
                 state == State.END && reservation != null ? reservation.getAllocations() : null);
+    }
+
+    private static String status(State state) {
+        return state == State.END ? "Success" : state == State.ERROR ? "Failed" : "Pending";
     }
 
     private static class Progress {

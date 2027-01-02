@@ -23,7 +23,10 @@ services:
     api-key-header: ${PAYMENT_API_KEY_HEADER:X-API-KEY}
   stock:
     url: ${STOCK_SERVICE_URL:http://localhost:8082}
+server.error.include-message: always
 app:
+  jwt:
+    secret: ${JWT_SECRET}               # the same as the customer service. No default on purpose
   saga:
     recovery-interval-ms: ${ORDER_SAGA_RECOVERY_INTERVAL_MS:30000}
     stale-after-ms: ${ORDER_SAGA_STALE_AFTER_MS:60000}   # must be higher than the longest request

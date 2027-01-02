@@ -29,7 +29,7 @@ ENV_FILE = os.path.abspath(os.environ.get("ENV_FILE", os.path.join(ROOT, ".env")
 CARD = "5115-5134-5964-0280"
 # compose service -> (variable prefix, database)
 LOCATIONS = {"hq": "HQ", "store1": "STORE1", "store2": "STORE2"}
-DATABASES = {"stock": "stock_service", "order": "order_service", "payment": "payment_service",
+DATABASES = {"stock": "stock_service", "order": "order_service", "payment": "payment_service", "customer": "customer_service",
              "hq": "store_service", "store1": "store_service", "store2": "store_service"}
 
 
@@ -59,12 +59,13 @@ def sql(service, query):
     return compose("exec", "-T", f"{service}-db", "psql", "-U", ENV["DB_USER"], "-d", DATABASES[service], "-Atc", query)
 
 
-def http(method, port, path, body=None, timeout=60):
+def http(method, port, path, body=None, timeout=60, token=None):
     """Returns (status, body). The status is 0 when there is no answer."""
     request = urllib.request.Request(
         f"http://localhost:{ENV[port]}{path}", method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "X-API-KEY": ENV["STORE_API_KEY"]})
+        headers={"Content-Type": "application/json", "X-API-KEY": ENV["CUSTOMER_API_KEY" if port == "CUSTOMER_PORT" else "STORE_API_KEY"],
+                 **({"Authorization": f"Bearer {token}"} if token else {})})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as r:
             status, data = r.status, r.read()
@@ -88,9 +89,24 @@ def reserve(sku, quantity):
                 {"transactionId": str(uuid.uuid4()), "items": [{"sku": sku, "quantity": quantity}]})
 
 
+TOKEN = None
+
+
+def customer_token():
+    """Registers the customer that makes the orders of this run."""
+    global TOKEN
+    if TOKEN is None:
+        status, body = http("POST", "CUSTOMER_PORT", "/customer-service/register", {
+            "name": "Scenario Tests", "email": f"scenarios-{uuid.uuid4()}@example.com", "password": str(uuid.uuid4())})
+        if status != 201:
+            raise RuntimeError(f"The customer can't be registered: {status} {body}")
+        TOKEN = body["token"]
+    return TOKEN
+
+
 def order(sku, quantity):
     return http("POST", "ORDER_PORT", "/order-service/create",
-                {"cardid": CARD, "issuer": "SIC", "itemList": [{"sku": sku, "quantity": quantity, "unitPrice": 1}]})
+                {"cardid": CARD, "itemList": [{"sku": sku, "quantity": quantity}]}, token=customer_token())
 
 
 def stock_of(location, sku):
@@ -141,11 +157,12 @@ def system_ready():
     """Every service answers, and every location answers through its queue."""
     status, body = http("GET", "STOCK_PORT", "/stock-service/inventory/product/P0001?live=true", timeout=10)
     return (all(healthy(s) for s in DATABASES) and status == 200
-            and len(body) == len(LOCATIONS) and all(s["live"] for s in body) and in_sync())
+            and len(body) == len(LOCATIONS) and all(s["live"] for s in body) and in_sync()
+            and len(http("GET", "STOCK_PORT", "/stock-service/catalog", timeout=10)[1]) > 0)
 
 
 def saga_state(transaction):
-    return http("GET", "ORDER_PORT", f"/order-service/{transaction}")[1]["sagaState"]
+    return http("GET", "ORDER_PORT", f"/order-service/{transaction}", token=customer_token())[1]["sagaState"]
 
 
 def in_background(function, *args):
@@ -266,6 +283,31 @@ def release_while_offline():
     eventually(in_sync, "synchronised")
 
 
+def customers_offline():
+    """A store registers and serves a customer while offline: headquarters knows about them later"""
+    compose("stop", "rabbitmq")
+    nif = str(uuid.uuid4().int)[:9]
+    status, body = http("POST", "STORE1_PORT", "/store-service/customers", {"name": "Offline Customer", "nif": nif})
+    check(status == 201, "the store registers the customer")
+    status, _ = http("POST", "STORE1_PORT", "/store-service/sale", {
+        "saleId": str(uuid.uuid4()), "customerId": body["customerId"], "items": [{"sku": "P0010", "quantity": 1}]})
+    check(status == 200, "and sells to them")
+
+    def known():
+        return any(c["nif"] == nif for c in http("GET", "CUSTOMER_PORT", "/customer-service/customers")[1])
+    check(not known(), "headquarters doesn't know about them yet")
+    compose("start", "rabbitmq")
+    eventually(known, "headquarters knows the customer")
+
+
+def accounts_down():
+    """The customer service stops: customers that are signed in can still order"""
+    token = customer_token()
+    compose("stop", "customer")
+    check(http("GET", "ORDER_PORT", "/order-service/orders", token=token)[0] == 200, "the orders are available")
+    check(order("P0011", 1)[0] == 200, "the order is completed")
+
+
 def concurrency():
     """120 reservations and 60 local sales compete for the same product"""
     sku = "P0005"
@@ -287,7 +329,7 @@ def concurrency():
 
 SCENARIOS = {f.__name__.replace("_", "-"): f for f in (
     broker_down, store_alone, headquarters_frozen, headquarters_only, payment_timeout, order_crash,
-    release_while_offline, concurrency)}
+    release_while_offline, customers_offline, accounts_down, concurrency)}
 
 
 def run(name):

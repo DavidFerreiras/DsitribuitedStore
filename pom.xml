@@ -27,6 +27,7 @@
         <module>order</module>
         <module>store</module>
         <module>stock</module>
+        <module>customer</module>
     </modules>
 
     <build>
