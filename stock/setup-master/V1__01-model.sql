@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS retail.inventory (
   product_id       BIGINT  NOT NULL REFERENCES retail.products(product_id),
   qty_on_hand      NUMERIC(12,3) NOT NULL DEFAULT 0,
   safety_stock     NUMERIC(12,3) NOT NULL DEFAULT 0,
+  price            NUMERIC(12,2),                     -- current price at the location, without VAT
   version          BIGINT        NOT NULL DEFAULT 0,  -- set by the store; older events are ignored
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (store_id, product_id)

@@ -15,6 +15,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import sic.saga.demo.store.config.StoreProperties;
 import sic.saga.demo.store.exception.StoreException;
 import sic.saga.demo.store.messaging.StockEvent;
+import sic.saga.demo.store.model.Customer;
 import sic.saga.demo.store.model.InventoryMovement;
 import sic.saga.demo.store.model.SaleRequest;
 
@@ -46,6 +47,7 @@ class InventoryServiceTest {
 
   @Autowired InventoryService service;
   @Autowired StoreService prices;
+  @Autowired CustomerService customers;
   @Autowired StoreProperties properties;
   @Autowired Flyway flyway;
   @Autowired JdbcTemplate jdbc;
@@ -129,6 +131,27 @@ class InventoryServiceTest {
     unknown.setCustomerId(999999L);
     assertThatThrownBy(() -> service.sell(unknown)).isInstanceOf(StoreException.class);
     assertThat(count("sales") + count("sale_items") + count("payments") + count("stock_movements")).isEqualTo(before);
+  }
+
+  @Test
+  void aCustomerRegisteredAtTheStoreCanBuyAndWaitsToBeSynchronised() {
+    jdbc.update("UPDATE retail.customers SET published_at = now()");
+    Customer rui = customers.register(new Customer(null, "299999999", "Rui Costa", "Rui.Costa@Example.com", null, null));
+    assertThat(customers.unpublished()).containsOnlyKeys(rui.getCustomerId());
+    assertThat(customers.unpublished().get(rui.getCustomerId()).getEmail()).isEqualTo("rui.costa@example.com");
+
+    SaleRequest sale = new SaleRequest(tx, Collections.singletonList(new SaleRequest.Item("P0001", BigDecimal.ONE)));
+    sale.setCustomerId(rui.getCustomerId());
+    service.sell(sale);
+
+    customers.markPublished(rui.getCustomerId());
+    assertThat(customers.unpublished()).isEmpty();
+    assertThatThrownBy(() -> customers.register(new Customer(null, "299999999", "Rui", null, null, null))).isInstanceOf(StoreException.class);
+  }
+
+  @Test
+  void theSnapshotHasThePrices() {
+    assertThat(service.snapshot().getStock()).hasSize(12).allMatch(level -> level.getPrice() != null);
   }
 
   /** ST-002 sells the Basic Tees 5% cheaper than the global price. */

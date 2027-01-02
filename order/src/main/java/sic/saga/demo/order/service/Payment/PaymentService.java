@@ -13,8 +13,6 @@ import org.springframework.web.client.RestTemplate;
 import sic.saga.demo.order.model.OrderMessage;
 import sic.saga.demo.order.service.Payment.DTO.PaymentMessage;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 @Service
 public class PaymentService {
@@ -42,14 +40,9 @@ public class PaymentService {
     }
 
     private PaymentMessage toPaymentMessage(OrderMessage order, String uuid) {
-        BigDecimal total = order.getItemLists().stream()
-                .map(i -> BigDecimal.valueOf(i.getUnitPrice()).multiply(BigDecimal.valueOf(i.getQuantity())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(2, RoundingMode.HALF_UP);
-
         return new PaymentMessage(
                 order.getCardid(),
-                total,
+                order.total(),
                 order.getIssuer(),
                 uuid
         );

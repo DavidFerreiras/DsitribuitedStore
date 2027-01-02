@@ -16,4 +16,6 @@ public class StockLevel {
     private BigDecimal qtyOnHand;
     private BigDecimal safetyStock;
     private long version;
+    /** Current price without VAT. Only in the snapshots. */
+    private BigDecimal price;
 }

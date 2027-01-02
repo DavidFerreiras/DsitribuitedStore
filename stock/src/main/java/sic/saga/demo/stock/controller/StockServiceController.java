@@ -37,6 +37,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import sic.saga.demo.stock.model.CatalogProduct;
 import sic.saga.demo.stock.model.ReserveStockRequest;
 import sic.saga.demo.stock.model.ReserveStockResult;
 import sic.saga.demo.stock.model.StockView;
@@ -54,6 +55,22 @@ public class StockServiceController {
 
     public StockServiceController(StockService service) {
         this._service = service;
+    }
+
+    @Operation(summary = "Products sold online, with the price including VAT")
+    @GetMapping("/catalog")
+    public List<CatalogProduct> catalog() {
+        return _service.catalog();
+    }
+
+    @Operation(summary = "One product of the online catalogue")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "The product"),
+            @ApiResponse(responseCode = "404", description = "Unknown product, or not sold online")
+    })
+    @GetMapping("/catalog/{sku}")
+    public CatalogProduct catalogProduct(@PathVariable String sku) {
+        return _service.catalogProduct(sku);
     }
 
     @Operation(summary = "GetStockPorProduto: stock of a product at every location",

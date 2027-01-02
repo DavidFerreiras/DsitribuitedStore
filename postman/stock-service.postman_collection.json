@@ -617,6 +617,51 @@
           }
         },
         {
+          "name": "Register the customer that orders",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "pm.environment.set('customerToken', pm.response.json().token);",
+                  "pm.test('no password in the answer', () => pm.expect(pm.response.text()).to.not.include('assword'));"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('customerEmail', 'postman-' + require('uuid').v4() + '@example.com');",
+                  "pm.environment.set('customerPassword', require('uuid').v4());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/customer-service/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Customer\",\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\",\n  \"phone\": \"+351 912 345 678\",\n  \"address\": \"Rua do Teste 1, Lisboa\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Online order",
           "event": [
             {
@@ -639,12 +684,16 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
               }
             ],
             "url": "{{orderUrl}}/order-service/create",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"cardid\": \"5115-5134-5964-0280\",\n  \"issuer\": \"SIC Sales\",\n  \"itemList\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": 1,\n      \"unitPrice\": 9.99\n    }\n  ]\n}",
+              "raw": "{\n  \"cardid\": \"5115-5134-5964-0280\",\n  \"itemList\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -669,7 +718,12 @@
           ],
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
+              }
+            ],
             "url": "{{orderUrl}}/order-service/{{transactionId}}"
           }
         },
@@ -695,12 +749,16 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}"
               }
             ],
             "url": "{{orderUrl}}/order-service/create",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"cardid\": \"5112-4872-3228-9994\",\n  \"issuer\": \"SIC Sales\",\n  \"itemList\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": 3,\n      \"unitPrice\": 50\n    }\n  ]\n}",
+              "raw": "{\n  \"cardid\": \"5112-4872-3228-9994\",\n  \"itemList\": [\n    {\n      \"sku\": \"{{sku}}\",\n      \"quantity\": 10\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"

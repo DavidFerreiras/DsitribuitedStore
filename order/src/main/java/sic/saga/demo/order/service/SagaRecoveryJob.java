@@ -31,7 +31,7 @@ public class SagaRecoveryJob {
         this.staleAfterMs = staleAfterMs;
     }
 
-    @Scheduled(fixedDelayString = "${app.saga.recovery-interval-ms}")
+    @Scheduled(fixedDelayString = "${app.saga.recovery-interval-ms}", initialDelayString = "${app.saga.recovery-interval-ms}")
     public void recover() {
         ZonedDateTime before = ZonedDateTime.now().minus(staleAfterMs, ChronoUnit.MILLIS);
         for (SagaLog saga : repository.findByStateNotInAndUpdatedAtBefore(

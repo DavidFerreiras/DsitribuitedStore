@@ -51,6 +51,13 @@ public class Inventory {
     @Column(name = "safety_stock", nullable = false, precision = 12, scale = 3)
     private BigDecimal safetyStock = BigDecimal.ZERO;
 
+    @Column(name = "price", precision = 12, scale = 2)
+    private BigDecimal price;
+
+    public BigDecimal getPrice() {
+        return price;
+    }
+
     public Inventory(Store store, Product product, BigDecimal qtyOnHand, BigDecimal safetyStock) {
         this.store = store;
         this.product = product;

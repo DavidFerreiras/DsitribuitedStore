@@ -27,4 +27,5 @@ app:
     command-timeout-ms: ${STOCK_COMMAND_TIMEOUT_MS:2000}
     reserve-deadline-ms: ${STOCK_RESERVE_DEADLINE_MS:10000}
     release-interval-ms: ${STOCK_RELEASE_INTERVAL_MS:2000}
+    tax-rate-pct: ${STORE_TAX_RATE_PCT:23}
     store-fallback: ${STOCK_STORE_FALLBACK:true}

@@ -89,7 +89,7 @@ class ReservationTest {
   }
 
   private static List<StockLevel> level(String sku, int qty, long version) {
-    return Collections.singletonList(new StockLevel(sku, sku, new BigDecimal(qty), BigDecimal.ZERO, version));
+    return Collections.singletonList(new StockLevel(sku, sku, new BigDecimal(qty), BigDecimal.ZERO, version, new BigDecimal("9.99")));
   }
 
   private ReserveStockResult reserve(String... skus) {
@@ -188,6 +188,22 @@ class ReservationTest {
     when(stores.queryAllStores(any(), anyInt())).thenThrow(new AmqpConnectException(new java.net.ConnectException()));
     assertThatThrownBy(() -> reserve("P0001")).isInstanceOf(AmqpConnectException.class);
     assertThat(service.reservation(tx).getStatus()).isEqualTo("REJECTED");
+  }
+
+  @Test
+  void theCatalogueHasThePriceOfHeadquartersWithVat() {
+    stock("P0001", 50, 70, 90);
+    assertThat(service.catalog()).hasSize(1);
+    assertThat(service.catalogProduct("P0001").getPrice()).isEqualByComparingTo("12.29");
+    assertThat(service.catalogProduct("P0001").getAvailable()).isEqualByComparingTo("90");
+
+    // A price can change without a stock change
+    StockEvent sale = event("HQ", "HQ", "P0001", 50, 1);
+    sale.getStock().get(0).setPrice(new BigDecimal("8.00"));
+    sync.onStockEvent(sale);
+    properties.setStoreFallback(false);
+    assertThat(service.catalogProduct("P0001").getPrice()).isEqualByComparingTo("9.84");
+    assertThat(service.catalogProduct("P0001").getAvailable()).isEqualByComparingTo("50");
   }
 
   @Test

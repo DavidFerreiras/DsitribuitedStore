@@ -80,6 +80,12 @@ class PaymentControllerTest {
   }
 
   @Test
+  void anUnknownCardIsRefused() throws Exception {
+    call("pay", "0000-0000-0000-0000", "30.00", "SIC", 400);
+    call("refund", "0000-0000-0000-0000", "30.00", "SIC", 400);
+  }
+
+  @Test
   void aPaymentAboveTheLimitOfTheCardIsRefused() throws Exception {
     call("pay", CARD_LIMIT_100, "150.00", "SIC", 400);
     assertThat(stored()).isEmpty();

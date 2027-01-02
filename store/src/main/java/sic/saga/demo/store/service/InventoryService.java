@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import sic.saga.demo.store.config.StoreProperties;
 import sic.saga.demo.store.entity.Inventory;
+import sic.saga.demo.store.entity.Price;
 import sic.saga.demo.store.entity.Product;
 import sic.saga.demo.store.entity.Reservation;
 import sic.saga.demo.store.entity.StockMovement;
@@ -45,10 +46,11 @@ public class InventoryService {
     private final StockMovementRepository movements;
     private final ReservationRepository reservations;
     private final SaleLedger sales;
+    private final StoreService prices;
 
     public InventoryService(StoreProperties properties, StoreRepository stores, ProductRepository products,
                             InventoryRepository inventory, StockMovementRepository movements,
-                            ReservationRepository reservations, SaleLedger sales) {
+                            ReservationRepository reservations, SaleLedger sales, StoreService prices) {
         this.properties = properties;
         this.stores = stores;
         this.products = products;
@@ -56,6 +58,7 @@ public class InventoryService {
         this.movements = movements;
         this.reservations = reservations;
         this.sales = sales;
+        this.prices = prices;
     }
 
     /** A sale at the counter. May use all the stock, including the safety stock. */
@@ -149,10 +152,16 @@ public class InventoryService {
                 .collect(Collectors.toList());
     }
 
-    /** Everything this store has, sent periodically to correct any difference in the stock service. */
+    /** Everything this store has, with prices, sent periodically to correct any difference in the stock service. */
     @Transactional(readOnly = true)
     public StockEvent snapshot() {
-        return event(levels(Collections.emptyList()), null);
+        Store store = ownStore();
+        List<StockLevel> levels = inventory.findByStore(store).stream().map(i -> {
+            StockLevel level = level(i);
+            level.setPrice(prices.findPrice(store, i.getProduct()).map(Price::getAmount).orElse(null));
+            return level;
+        }).collect(Collectors.toList());
+        return event(levels, null);
     }
 
     /** The oldest movements not yet sent, by id. Each carries the current stock of its product. */
@@ -195,7 +204,7 @@ public class InventoryService {
     }
 
     private static StockLevel level(Inventory i) {
-        return new StockLevel(i.getProduct().getSku(), i.getProduct().getName(), i.getQtyOnHand(), i.getSafetyStock(), i.getVersion());
+        return new StockLevel(i.getProduct().getSku(), i.getProduct().getName(), i.getQtyOnHand(), i.getSafetyStock(), i.getVersion(), null);
     }
 
     private Store ownStore() {

@@ -25,6 +25,8 @@ package sic.saga.demo.order.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,6 +34,7 @@ import java.util.List;
 public class OrderMessage {
      private String cardid;
      private String issuer;
+     private String deliveryAddress;
 
      @JsonProperty("itemList")
      private List<ItemList> itemList;
@@ -59,6 +62,22 @@ public class OrderMessage {
 
      public void setIssuer(String issuer) {
           this.issuer = issuer;
+     }
+
+     public String getDeliveryAddress() {
+          return deliveryAddress;
+     }
+
+     public void setDeliveryAddress(String deliveryAddress) {
+          this.deliveryAddress = deliveryAddress;
+     }
+
+     /** What is charged: the sum of the items, whose prices include VAT. */
+     public BigDecimal total() {
+          return itemList.stream()
+                  .map(i -> BigDecimal.valueOf(i.getUnitPrice()).multiply(BigDecimal.valueOf(i.getQuantity())))
+                  .reduce(BigDecimal.ZERO, BigDecimal::add)
+                  .setScale(2, RoundingMode.HALF_UP);
      }
 
      public OrderMessage() {

@@ -17,6 +17,10 @@ ALTER TABLE retail.stock_movements
 CREATE INDEX idx_stock_movements_unpublished
   ON retail.stock_movements (movement_id) WHERE published_at IS NULL;
 
+-- Customers without published_at are still to be sent to the customer service,
+-- where headquarters has the overview. Includes the ones that come with the data.
+ALTER TABLE retail.customers ADD COLUMN published_at TIMESTAMPTZ;
+
 -- Stock held for online orders. RELEASED and REJECTED rows are kept so that a
 -- repeated or late command gets the same answer.
 CREATE TABLE retail.reservations (

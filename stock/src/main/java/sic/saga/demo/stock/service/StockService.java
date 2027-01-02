@@ -34,6 +34,7 @@ import sic.saga.demo.stock.entity.Store;
 import sic.saga.demo.stock.exception.ReservationInProgressException;
 import sic.saga.demo.stock.messaging.StockLevel;
 import sic.saga.demo.stock.messaging.StoreReply;
+import sic.saga.demo.stock.model.CatalogProduct;
 import sic.saga.demo.stock.model.ReserveStockRequest;
 import sic.saga.demo.stock.model.ReserveStockResult;
 import sic.saga.demo.stock.model.StockView;
@@ -43,12 +44,14 @@ import sic.saga.demo.stock.repository.StoreRepository;
 import sic.saga.demo.stock.service.ContactStore.ContactStoreService;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -109,6 +112,33 @@ public class StockService {
                 ? _stores.queryStore(storeCode, Collections.emptyList()).map(Collections::singletonList).orElse(Collections.emptyList())
                 : Collections.emptyList();
         return merge(_irepo.findByStore(store), replies);
+    }
+
+    /** What is sold online: the products with a price at headquarters. */
+    public List<CatalogProduct> catalog() {
+        Map<String, List<Inventory>> bySku = _irepo.findAllActive().stream()
+                .collect(Collectors.groupingBy(i -> i.getProduct().getSku(), TreeMap::new, Collectors.toList()));
+        return bySku.values().stream().map(this::catalogProduct).filter(Objects::nonNull).collect(Collectors.toList());
+    }
+
+    public CatalogProduct catalogProduct(String sku) {
+        return Optional.ofNullable(catalogProduct(_irepo.findByProduct(requireProduct(sku))))
+                .orElseThrow(() -> new NoSuchElementException("Product " + sku + " isn't sold online"));
+    }
+
+    private CatalogProduct catalogProduct(List<Inventory> locations) {
+        Optional<Inventory> hq = locations.stream().filter(i -> i.getStore().isHeadquarters() && i.getPrice() != null).findFirst();
+        if (!hq.isPresent() || !hq.get().getProduct().isActive()) {
+            return null;
+        }
+        Product p = hq.get().getProduct();
+        BigDecimal tax = BigDecimal.ONE.add(_properties.getTaxRatePct().movePointLeft(2));
+        BigDecimal available = locations.stream()
+                .filter(i -> i.getStore().isHeadquarters() || _properties.isStoreFallback())
+                .map(i -> i.getQtyOnHand().subtract(i.getSafetyStock()))
+                .reduce(BigDecimal.ZERO, BigDecimal::max);
+        return new CatalogProduct(p.getSku(), p.getName(), p.getDescription(),
+                hq.get().getPrice().multiply(tax).setScale(2, RoundingMode.HALF_UP), available);
     }
 
     /**
@@ -222,7 +252,7 @@ public class StockService {
                     .filter(l -> l.getSku().equals(i.getProduct().getSku()))
                     .findFirst();
             StockLevel synced = new StockLevel(i.getProduct().getSku(), i.getProduct().getName(),
-                    i.getQtyOnHand(), i.getSafetyStock(), 0);
+                    i.getQtyOnHand(), i.getSafetyStock(), 0, null);
             return view(i.getStore(), live.orElse(synced), live.isPresent());
         }).collect(Collectors.toList());
     }

@@ -43,16 +43,21 @@ public interface InventoryRepository extends JpaRepository<Inventory, InventoryI
     @Query("select i from Inventory i join fetch i.store s join fetch i.product p where i.product = :product order by s.code")
     List<Inventory> findByProduct(@Param("product") Product p);
 
+    @Query("select i from Inventory i join fetch i.store join fetch i.product p where p.active = true order by p.sku")
+    List<Inventory> findAllActive();
+
     /**
      * Applies a stock level published by its owner. An event older than what we
-     * already have changes nothing, so order and repetition don't matter.
+     * already have changes nothing, so order and repetition don't matter. The price
+     * can change without a stock change, so the same version is accepted again.
      */
     @Modifying
-    @Query(value = "INSERT INTO retail.inventory AS i (store_id, product_id, qty_on_hand, safety_stock, version) "
-            + "VALUES (:store, :product, :qty, :safety, :version) "
+    @Query(value = "INSERT INTO retail.inventory AS i (store_id, product_id, qty_on_hand, safety_stock, version, price) "
+            + "VALUES (:store, :product, :qty, :safety, :version, CAST(CAST(:price AS TEXT) AS NUMERIC)) "
             + "ON CONFLICT (store_id, product_id) DO UPDATE "
-            + "SET qty_on_hand = EXCLUDED.qty_on_hand, safety_stock = EXCLUDED.safety_stock, version = EXCLUDED.version "
-            + "WHERE i.version < EXCLUDED.version", nativeQuery = true)
+            + "SET qty_on_hand = EXCLUDED.qty_on_hand, safety_stock = EXCLUDED.safety_stock, version = EXCLUDED.version, "
+            + "price = COALESCE(EXCLUDED.price, i.price) "
+            + "WHERE i.version <= EXCLUDED.version", nativeQuery = true)
     int applyIfNewer(@Param("store") Long store, @Param("product") Long product, @Param("qty") BigDecimal qty,
-                     @Param("safety") BigDecimal safety, @Param("version") long version);
+                     @Param("safety") BigDecimal safety, @Param("version") long version, @Param("price") String price);
 }

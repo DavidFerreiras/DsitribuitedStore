@@ -30,9 +30,12 @@ import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface SagaLogRepository extends JpaRepository<SagaLog, String> {
     Optional<SagaLog> findById(String id);
     Optional<SagaLog> findByOrderInfo(String orderinfo);
+    Optional<SagaLog> findByIdAndCustomerId(String id, UUID customerId);
+    List<SagaLog> findByCustomerIdOrderByCreatedAtDesc(UUID customerId);
     List<SagaLog> findByStateNotInAndUpdatedAtBefore(Collection<Integer> states, ZonedDateTime before);
 }

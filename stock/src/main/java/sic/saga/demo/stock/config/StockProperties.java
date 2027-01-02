@@ -4,6 +4,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+
 @Data
 @Component
 @ConfigurationProperties("app.stock")
@@ -16,4 +18,6 @@ public class StockProperties {
     private long reserveDeadlineMs = 10000;
     /** Online orders use the stock of the stores when headquarters has none. */
     private boolean storeFallback = true;
+    /** VAT added to the prices of the online catalogue. */
+    private BigDecimal taxRatePct = new BigDecimal("23");
 }

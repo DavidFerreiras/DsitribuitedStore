@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @Transactional
@@ -77,15 +78,18 @@ public class StoreService {
     }
 
     public Price getPrice(Store s, Product p) {
-        // The price of the store replaces the global one
+        return findPrice(s, p).orElseThrow(() -> {
+            __logger.error("No price available for store {} and product {}", s.getId(), p.getId());
+            return new StoreException("No price available for that store and product");
+        });
+    }
+
+    /** The price of the store replaces the global one. */
+    public Optional<Price> findPrice(Store s, Product p) {
         List<Price> lp = priceRepository.findByProductIdAndStoreIdAndEffectiveContains(p.getId(), s.getId(), LocalDate.now());
         if (lp.isEmpty()) {
             lp = priceRepository.findByProductIdAndStoreIsNullAndEffectiveContains(p.getId(), LocalDate.now());
         }
-        if (lp.isEmpty()) {
-            __logger.error("No price available for store {} and product {}", s.getId(), p.getId());
-            throw new StoreException("No price available for that store and product");
-        }
-        return lp.get(0);
+        return lp.stream().findFirst();
     }
 }
