@@ -26,9 +26,13 @@ package sic.saga.demo.order.repository;
 import sic.saga.demo.order.model.SagaLog;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.time.ZonedDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface SagaLogRepository extends JpaRepository<SagaLog, String> {
     Optional<SagaLog> findById(String id);
     Optional<SagaLog> findByOrderInfo(String orderinfo);
+    List<SagaLog> findByStateNotInAndUpdatedAtBefore(Collection<Integer> states, ZonedDateTime before);
 }

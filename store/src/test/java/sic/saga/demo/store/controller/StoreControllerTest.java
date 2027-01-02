@@ -98,7 +98,8 @@ public class StoreControllerTest {
   @Test 
   void storeRequestS1() throws Exception {
     // GET /store-service/store
-    mvc.perform(get("/store-service/store?code={}")
+    mvc.perform(get("/store-service/store")
+       .header(apiKeyHeader, apiKey)
        .param("code","ST-001"))
        .andExpect(status().isOk());
   }

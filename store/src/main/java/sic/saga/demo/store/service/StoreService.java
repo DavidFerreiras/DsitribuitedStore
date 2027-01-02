@@ -23,14 +23,12 @@ SOFTWARE.
 */
 package sic.saga.demo.store.service;
 
-import org.springframework.transaction.annotation.Isolation;
 import sic.saga.demo.store.entity.Inventory;
 import sic.saga.demo.store.entity.Price;
 import sic.saga.demo.store.entity.Store;
 import sic.saga.demo.store.entity.Product;
 
 import sic.saga.demo.store.exception.StoreException;
-import sic.saga.demo.store.model.InventoryMovement;
 import sic.saga.demo.store.repository.InventoryRepository;
 import sic.saga.demo.store.repository.PriceRepository;
 import sic.saga.demo.store.repository.StoreRepository;
@@ -43,7 +41,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -96,24 +93,4 @@ public class StoreService {
 
         return pr;
     }
-
-    private void updateInventory(String sku, String code, BigDecimal quantity) {
-        Inventory i = inventoryRepository.findByStoreAndProduct(
-                storeRepository.findByCode(code),
-                productRepository.findBySku(sku));
-        BigDecimal stock = i.getQtyOnHand();
-        if (stock.compareTo(quantity) >= 0) {
-            i.setQtyOnHand(stock.subtract(quantity));
-            inventoryRepository.save(i);
-        } else throw new StoreException("Not sufficient stock for product "+ sku);
-    }
-    @Transactional(isolation = Isolation.REPEATABLE_READ) //to avoid changes between reads and updates
-    public void updateInventory(List<InventoryMovement> lm)
-    {
-        for (InventoryMovement i : lm) {
-            this.updateInventory(i.getSku(), i.getStoreCode(), i.getQuantity());
-        }
-    }
-
-
 }

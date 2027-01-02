@@ -6,6 +6,10 @@ spring:
     schemas:  
       - retail
     default-schema: retail
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false             # no broker in the tests
   datasource:
     url: jdbc:postgresql://localhost:5432/stock_service
     username: postgres
@@ -16,3 +20,6 @@ spring:
             dialect: org.hibernate.dialect.PostgreSQLDialect
             ddl-auto: none                       # flyway creates tables
             defer-datasource-initialization: true
+app:
+  stock:
+    release-interval-ms: 3600000        # the tests call the relay themselves

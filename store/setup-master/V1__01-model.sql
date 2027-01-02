@@ -52,11 +52,42 @@ CREATE TABLE IF NOT EXISTS retail.inventory (
   product_id       BIGINT  NOT NULL REFERENCES retail.products(product_id),
   qty_on_hand      NUMERIC(12,3) NOT NULL DEFAULT 0,
   safety_stock     NUMERIC(12,3) NOT NULL DEFAULT 0,
+  version          BIGINT        NOT NULL DEFAULT 0,  -- grows with every change; orders the events sent to the stock service
   updated_at       TIMESTAMPTZ  DEFAULT now(),
   PRIMARY KEY (store_id, product_id)
 );
 
 COMMENT ON TABLE retail.inventory IS 'Current stock per store/product with last update timestamp.';
+
+-- Every stock change, written in the same transaction as the change itself.
+-- Rows without published_at are still to be sent to the stock service, so a
+-- store that sells offline synchronises by itself when the connection returns.
+CREATE TABLE IF NOT EXISTS retail.stock_movements (
+  movement_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id         UUID          NOT NULL UNIQUE,
+  store_id         BIGINT        NOT NULL REFERENCES retail.stores(store_id),
+  product_id       BIGINT        NOT NULL REFERENCES retail.products(product_id),
+  qty_delta        NUMERIC(12,3) NOT NULL,
+  reason           TEXT          NOT NULL CHECK (reason IN ('SALE', 'ADJUSTMENT', 'ONLINE_RESERVATION', 'RESERVATION_RELEASE')),
+  transaction_id   UUID,
+  created_at       TIMESTAMPTZ   NOT NULL,
+  published_at     TIMESTAMPTZ,
+  UNIQUE (transaction_id, product_id, reason)         -- a repeated sale or reservation counts once
+);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_unpublished
+  ON retail.stock_movements (movement_id) WHERE published_at IS NULL;
+
+-- Stock held for online orders. RELEASED and REJECTED rows are kept so that a
+-- repeated or late command gets the same answer.
+CREATE TABLE IF NOT EXISTS retail.reservations (
+  reservation_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  transaction_id   UUID          NOT NULL,
+  product_id       BIGINT        NOT NULL REFERENCES retail.products(product_id),
+  qty              NUMERIC(12,3) NOT NULL,
+  status           TEXT          NOT NULL CHECK (status IN ('RESERVED', 'REJECTED', 'RELEASED')),
+  created_at       TIMESTAMPTZ   NOT NULL DEFAULT now(),
+  UNIQUE (transaction_id, product_id)
+);
 
 CREATE OR REPLACE FUNCTION retail.touch_updated_at()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN 

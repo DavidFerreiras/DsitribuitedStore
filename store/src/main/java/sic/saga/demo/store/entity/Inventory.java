@@ -56,6 +56,9 @@ public class Inventory {
     @Column(name = "safety_stock", nullable = false, precision = 12, scale = 3)
     private BigDecimal safetyStock = BigDecimal.ZERO;
 
+    @Column(name = "version", nullable = false)
+    private long version;
+
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false, columnDefinition = "timestamptz")
     private Instant updatedAt;
@@ -97,5 +100,15 @@ public class Inventory {
 
     public void setSafetyStock(BigDecimal safetyStock) {
         this.safetyStock = safetyStock;
+    }
+
+    public long getVersion() {
+        return version;
+    }
+
+    /** Changes the stock and its version, which lets the stock service ignore outdated events. */
+    public void move(BigDecimal delta) {
+        this.qtyOnHand = this.qtyOnHand.add(delta);
+        this.version++;
     }
 }

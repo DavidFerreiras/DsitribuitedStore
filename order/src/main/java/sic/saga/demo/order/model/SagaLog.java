@@ -43,6 +43,25 @@ public class SagaLog {
     @Column(name = "created_at")
     private ZonedDateTime createdAt;
 
+    @Column(name = "updated_at")
+    private ZonedDateTime updatedAt;
+
+    /** Why the order failed. */
+    @Column(name = "detail")
+    private String detail;
+
+    public ZonedDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public String getDetail() {
+        return detail;
+    }
+
+    public void setDetail(String detail) {
+        this.detail = detail;
+    }
+
     public ZonedDateTime getCreatedAt() {
         return createdAt;
     }
@@ -78,6 +97,7 @@ public class SagaLog {
 
     public void setState(int state) {
         this.state = state;
+        this.updatedAt = ZonedDateTime.now();
     }
 
     public String getOrderInfo() {
@@ -93,6 +113,7 @@ public class SagaLog {
         this.state = state;
         this.orderInfo = orderinfo;
         this.createdAt = ZonedDateTime.now();
+        this.updatedAt = this.createdAt;
     }
 
 }

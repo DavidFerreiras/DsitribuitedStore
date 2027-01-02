@@ -15,7 +15,7 @@ public class ApiKeyInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) throws Exception {
         String path = req.getRequestURI();
-        if (path.startsWith("/store-service/healthy")) return true; // public
+        if (path.startsWith("/payment-service/healthy")) return true; // public
 
         String key = req.getHeader(headerName);
         if (expectedKey.equals(key)) return true;
@@ -23,4 +23,4 @@ public class ApiKeyInterceptor implements HandlerInterceptor {
         res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid API key");
         return false;
     }
-}
+}

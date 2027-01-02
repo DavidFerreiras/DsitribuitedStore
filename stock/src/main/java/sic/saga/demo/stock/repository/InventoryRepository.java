@@ -24,15 +24,35 @@ SOFTWARE.
 package sic.saga.demo.stock.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import sic.saga.demo.stock.entity.Inventory;
+import sic.saga.demo.stock.entity.InventoryId;
 import sic.saga.demo.stock.entity.Product;
 import sic.saga.demo.stock.entity.Store;
 
+import java.math.BigDecimal;
 import java.util.List;
 
-public interface InventoryRepository extends JpaRepository<Inventory, Long>
+public interface InventoryRepository extends JpaRepository<Inventory, InventoryId>
 {
-    List<Inventory> findByStore(Store s);
-    List<Inventory> findByProduct(Product p);
-    Inventory findByStoreAndProduct(Store s, Product p);
+    @Query("select i from Inventory i join fetch i.store s join fetch i.product p where i.store = :store order by p.sku")
+    List<Inventory> findByStore(@Param("store") Store s);
+
+    @Query("select i from Inventory i join fetch i.store s join fetch i.product p where i.product = :product order by s.code")
+    List<Inventory> findByProduct(@Param("product") Product p);
+
+    /**
+     * Applies a stock level published by its owner. An event older than what we
+     * already have changes nothing, so order and repetition don't matter.
+     */
+    @Modifying
+    @Query(value = "INSERT INTO retail.inventory AS i (store_id, product_id, qty_on_hand, safety_stock, version) "
+            + "VALUES (:store, :product, :qty, :safety, :version) "
+            + "ON CONFLICT (store_id, product_id) DO UPDATE "
+            + "SET qty_on_hand = EXCLUDED.qty_on_hand, safety_stock = EXCLUDED.safety_stock, version = EXCLUDED.version "
+            + "WHERE i.version < EXCLUDED.version", nativeQuery = true)
+    int applyIfNewer(@Param("store") Long store, @Param("product") Long product, @Param("qty") BigDecimal qty,
+                     @Param("safety") BigDecimal safety, @Param("version") long version);
 }

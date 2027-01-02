@@ -70,7 +70,6 @@ public class Store {
 
     @Override public boolean equals(Object object) {
         if (!(object instanceof Store)) return false;
-        if (!super.equals(object)) return false;
         Store store = (Store) object;
         return java.util.Objects.equals(id, store.id) && java.util.Objects.equals(createdAt, store.createdAt) && java.util.Objects.equals(updatedAt, store.updatedAt);
     }
@@ -129,6 +128,32 @@ public class Store {
     @Column(name = "timezone", nullable = false)
     private String timezone = "Europe/Lisbon";
 
+    @Column(name = "location_type", nullable = false)
+    private String locationType = "STORE";
+
+    @Column(name = "last_sync_at")
+    private Instant lastSyncAt;
+
+    public String getLocationType() {
+        return locationType;
+    }
+
+    public void setLocationType(String locationType) {
+        this.locationType = locationType;
+    }
+
+    public boolean isHeadquarters() {
+        return "HQ".equals(locationType);
+    }
+
+    public Instant getLastSyncAt() {
+        return lastSyncAt;
+    }
+
+    public void setLastSyncAt(Instant lastSyncAt) {
+        this.lastSyncAt = lastSyncAt;
+    }
+
     @Column(name = "created_at", nullable = true, updatable = false, columnDefinition = "timestamptz")
     @org.hibernate.annotations.Generated(org.hibernate.annotations.GenerationTime.INSERT)
     private Instant createdAt;
@@ -137,4 +162,4 @@ public class Store {
     @Generated(GenerationTime.ALWAYS)
     private Instant updatedAt;
     
-}
+}

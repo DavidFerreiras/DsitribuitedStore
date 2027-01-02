@@ -28,6 +28,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import sic.saga.demo.store.model.Result;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 @RestController
 @RequestMapping("/store-service/healthy")
@@ -36,8 +40,9 @@ public class HealthCheckController {
     private Logger __logger = LoggerFactory.getLogger(getClass());
 
     @GetMapping
-    public void healthCheck() {
+    public Result healthCheck() {
         __logger.info("Store health check called. Status OK.");
+        return new Result("Success", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
     }
 
-}
+}

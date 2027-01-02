@@ -1,22 +1,33 @@
 package sic.saga.demo.order.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import sic.saga.demo.order.model.OrderMessage;
+import sic.saga.demo.order.model.OrderResult;
 import sic.saga.demo.order.model.SagaLog;
 import sic.saga.demo.order.repository.SagaLogRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-//import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
 import sic.saga.demo.order.service.Payment.PaymentService;
+import sic.saga.demo.order.service.Store.DTO.ReservationResponse;
 import sic.saga.demo.order.service.Store.StockService;
 
+import java.io.IOException;
 import java.util.UUID;
 
 /**
- * This a simplified version of what an order service can be.
- * It must implement the SAGA pattern, in its orchestrated variation.
+ * Orchestrates the saga of an online order. The saga id is the transaction id
+ * given to the stock and payment services.
+ *
+ * START -> STOCK -> PAYMENT -> END
+ *   |        |
+ *   |        +-> PAYMENT_FAIL (refund if it was paid, release the stock) -> ERROR
+ *   +-> STOCK_FAIL (release the stock) -> ERROR
+ *
+ * A saga stays in STOCK_FAIL or PAYMENT_FAIL until its compensation succeeds.
+ * {@link SagaRecoveryJob} retries it.
  * */
 @Service
 public class OrderService {
@@ -46,32 +57,53 @@ public class OrderService {
     @Autowired private SagaLogRepository _repo;
     @Autowired private StockService _stockService;
     @Autowired private PaymentService _paymentService;
+    @Autowired private ObjectMapper _mapper;
 
-    public void doSaga(OrderMessage order) {
+    public OrderResult doSaga(OrderMessage order) {
         SagaLog s = init(order);
-        orchestrate(s, order);
+        Progress progress = new Progress();
+        orchestrate(s, order, progress);
+        return result(s, progress.reservation);
     }
 
-    public SagaLog getSaga(String sagaId) {
-        return _repo.findById(sagaId).orElse(null);
+    /** Returns null when the saga doesn't exist. */
+    public OrderResult getSaga(String sagaId) {
+        return _repo.findById(sagaId).map(s -> result(s, null)).orElse(null);
     }
 
-    @Transactional
+    /**
+     * Resumes a saga that stopped halfway. When the last step has no known result
+     * the order is undone, because the customer never got a confirmation.
+     */
+    public void recover(SagaLog s) throws IOException {
+        State state = State.fromValue(s.getState());
+        __logger.warn("Recovering saga {} from state {}", s.getId(), state);
+        if (state == State.START) {
+            fail(s, State.STOCK_FAIL, "Interrupted while reserving stock");
+        } else if (state == State.STOCK) {
+            fail(s, State.PAYMENT_FAIL, "Interrupted while paying");
+        }
+        orchestrate(s, _mapper.readValue(s.getOrderInfo(), OrderMessage.class), new Progress());
+    }
+
     public SagaLog init(OrderMessage order) {
         String sagaId = UUID.randomUUID().toString();
-        __logger.info("Starting saga for order: {}", order);
-        SagaLog s = new SagaLog(sagaId, State.START.getValue(), order.toString());
-        _repo.saveAndFlush(s);
-        return s;
+        __logger.info("Starting saga {}", sagaId);
+        try {
+            return _repo.saveAndFlush(new SagaLog(sagaId, State.START.getValue(), _mapper.writeValueAsString(order)));
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Invalid order", e);
+        }
     }
 
-    private void orchestrate(SagaLog s, OrderMessage order) {
+    private void orchestrate(SagaLog s, OrderMessage order, Progress progress) {
         State current = State.fromValue(s.getState());
 
         while (current != State.END && current != State.ERROR) {
+            State previous = current;
             switch (current) {
                 case START:
-                    current = reserveStock(s, order);
+                    current = reserveStock(s, order, progress);
                     break;
                 case STOCK:
                     current = processPayment(s, order);
@@ -79,76 +111,83 @@ public class OrderService {
                 case PAYMENT:
                     current = completeOrder(s);
                     break;
-                case STOCK_FAIL:
-                    current = compensate(s, order, current);
-                    break;
-                case PAYMENT_FAIL:
-                    current = compensate(s, order, current);
-                    break;
                 default:
-                    current = transition(s, State.ERROR);
+                    current = compensate(s, order, current);
                     break;
+            }
+            if (current == previous) {
+                return; // the compensation failed, SagaRecoveryJob tries again
             }
         }
     }
 
-    @Transactional
-    public State reserveStock(SagaLog s, OrderMessage order) {
+    private State reserveStock(SagaLog s, OrderMessage order, Progress progress) {
         try {
-            _stockService.reserveStock(order);
-            __logger.info("Stock reserved for saga {}", s.getId());
-            return transition(s, State.STOCK);
+            progress.reservation = _stockService.reserveStock(s.getId(), order);
+            if (progress.reservation.isReserved()) {
+                __logger.info("Stock reserved for saga {}", s.getId());
+                return transition(s, State.STOCK);
+            }
+            return fail(s, State.STOCK_FAIL, "Not enough stock");
         } catch (Exception e) {
             __logger.error("Stock reservation failed for saga {}: {}", s.getId(), e.getMessage());
-            return transition(s, State.STOCK_FAIL);
+            return fail(s, State.STOCK_FAIL, "Stock service: " + e.getMessage());
         }
     }
 
-    @Transactional
-    public State processPayment(SagaLog s, OrderMessage order) {
+    private State processPayment(SagaLog s, OrderMessage order) {
         try {
             _paymentService.pay(order, s.getId());
             __logger.info("Payment processed for saga {}", s.getId());
             return transition(s, State.PAYMENT);
         } catch (Exception e) {
             __logger.error("Payment failed for saga {}: {}", s.getId(), e.getMessage());
-            return transition(s, State.PAYMENT_FAIL);
+            return fail(s, State.PAYMENT_FAIL, "Payment service: " + e.getMessage());
         }
     }
 
-    @Transactional
-    public State completeOrder(SagaLog s) {
+    private State completeOrder(SagaLog s) {
         __logger.info("Saga {} completed successfully", s.getId());
         return transition(s, State.END);
     }
 
-    //
-    @Transactional
-    public State compensate(SagaLog s, OrderMessage order, State failedAt) {
+    /**
+     * Undoes the steps in reverse order. A step that failed is undone too: after a
+     * timeout it may have been executed. Both operations can be repeated.
+     */
+    private State compensate(SagaLog s, OrderMessage order, State failedAt) {
         __logger.warn("Compensating saga {} from state {}", s.getId(), failedAt);
-        if(failedAt == State.STOCK_FAIL){
-            __logger.info("An error occurred while reserving stock for saga {}", s.getId());
-        }
-        if (failedAt == State.PAYMENT_FAIL) {
-            try {
-                _stockService.releaseStock(order);
-                __logger.info("Stock released for saga {}", s.getId());
-            } catch (Exception e) {
-                __logger.error("Compensation failed for saga {}: {}", s.getId(), e.getMessage());
+        try {
+            if (failedAt == State.PAYMENT_FAIL) {
+                _paymentService.refund(order, s.getId());
             }
+            _stockService.releaseStock(s.getId());
+            return transition(s, State.ERROR);
+        } catch (Exception e) {
+            __logger.error("Compensation of saga {} failed, will try again: {}", s.getId(), e.getMessage());
+            return transition(s, failedAt);
         }
-
-        return transition(s, State.ERROR);
     }
 
-    @Transactional
-    public State transition(SagaLog s, State next) {
+    private State fail(SagaLog s, State next, String detail) {
+        s.setDetail(detail);
+        return transition(s, next);
+    }
+
+    private State transition(SagaLog s, State next) {
         s.setState(next.getValue());
         _repo.saveAndFlush(s);
         return next;
     }
-    // 84 payment
-    // 85 store
-    // 86 order
 
+    private static OrderResult result(SagaLog s, ReservationResponse reservation) {
+        State state = State.fromValue(s.getState());
+        String status = state == State.END ? "Success" : state == State.ERROR ? "Failed" : "Pending";
+        return new OrderResult(status, s.getId(), state.name(), s.getDetail(),
+                state == State.END && reservation != null ? reservation.getAllocations() : null);
+    }
+
+    private static class Progress {
+        private ReservationResponse reservation;
+    }
 }

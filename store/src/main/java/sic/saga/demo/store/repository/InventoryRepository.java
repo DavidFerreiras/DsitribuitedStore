@@ -24,14 +24,26 @@ SOFTWARE.
 package sic.saga.demo.store.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import sic.saga.demo.store.entity.Inventory;
+import sic.saga.demo.store.entity.InventoryId;
 import sic.saga.demo.store.entity.Product;
 import sic.saga.demo.store.entity.Store;
 
+import javax.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 
-public interface InventoryRepository extends JpaRepository<Inventory, Long>
+public interface InventoryRepository extends JpaRepository<Inventory, InventoryId>
 {
-    List<Inventory> findByStore(Store s);
+    @Query("select i from Inventory i join fetch i.store join fetch i.product p where i.store = :store order by p.sku")
+    List<Inventory> findByStore(@Param("store") Store s);
     Inventory findByStoreAndProduct(Store s, Product p);
+
+    /** Local sales and online reservations wait for each other here, so stock is never sold twice. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select i from Inventory i where i.store = :store and i.product = :product")
+    Optional<Inventory> lock(@Param("store") Store store, @Param("product") Product product);
 }

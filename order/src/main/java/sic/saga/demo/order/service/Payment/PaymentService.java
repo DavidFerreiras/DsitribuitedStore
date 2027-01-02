@@ -4,8 +4,11 @@ package sic.saga.demo.order.service.Payment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 import sic.saga.demo.order.model.OrderMessage;
 import sic.saga.demo.order.service.Payment.DTO.PaymentMessage;
@@ -18,12 +21,24 @@ public class PaymentService {
 
     private final RestTemplate restTemplate;
     private final String paymentBaseUrl;
+    private final String apiKey;
+    private final String apiKeyHeader;
     private Logger __logger = LoggerFactory.getLogger(getClass());
 
     public PaymentService(RestTemplate restTemplate,
-                          @Value("${services.payment.url}") String paymentBaseUrl) {
+                          @Value("${services.payment.url}") String paymentBaseUrl,
+                          @Value("${services.payment.api-key}") String apiKey,
+                          @Value("${services.payment.api-key-header}") String apiKeyHeader) {
         this.restTemplate = restTemplate;
         this.paymentBaseUrl = paymentBaseUrl;
+        this.apiKey = apiKey;
+        this.apiKeyHeader = apiKeyHeader;
+    }
+
+    private HttpEntity<PaymentMessage> authenticated(PaymentMessage payment) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(apiKeyHeader, apiKey);
+        return new HttpEntity<>(payment, headers);
     }
 
     private PaymentMessage toPaymentMessage(OrderMessage order, String uuid) {
@@ -42,10 +57,10 @@ public class PaymentService {
 
     public void pay(OrderMessage order, String uuid) {
         PaymentMessage payment = toPaymentMessage(order, uuid);
-        __logger.info("Issuing payment: card={} amount={} tx={}", payment.getCardid(), payment.getAmount(), payment.getTransaction());
+        __logger.info("Issuing payment: amount={} tx={}", payment.getAmount(), payment.getTransaction());
         ResponseEntity<String> response = restTemplate.postForEntity(
                 paymentBaseUrl + "/payment-service/pay",
-                payment,
+                authenticated(payment),
                 String.class
         );
 
@@ -54,16 +69,21 @@ public class PaymentService {
         }
     }
 
+    /**
+     * Returns the money of a transaction. Used also when it isn't known if the
+     * payment was made, so "nothing to refund" (400) is a normal answer.
+     */
     public void refund(OrderMessage order, String uuid) {
         PaymentMessage payment = toPaymentMessage(order, uuid);
-        __logger.info("Issuing refund: card={} amount={} tx={}", payment.getCardid(), payment.getAmount(), payment.getTransaction());
-        ResponseEntity<String> response = restTemplate.postForEntity(
-                paymentBaseUrl + "/payment-service/refund",
-                payment,
-                String.class
-        );
-        if (!response.getStatusCode().is2xxSuccessful()) {
-            throw new RuntimeException("Refund failed with status: " + response.getStatusCode());
+        __logger.info("Issuing refund: amount={} tx={}", payment.getAmount(), payment.getTransaction());
+        try {
+            restTemplate.postForEntity(
+                    paymentBaseUrl + "/payment-service/refund",
+                    authenticated(payment),
+                    String.class
+            );
+        } catch (HttpClientErrorException.BadRequest e) {
+            __logger.info("Nothing to refund for tx={}", uuid);
         }
     }
 }

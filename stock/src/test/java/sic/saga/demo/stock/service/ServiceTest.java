@@ -23,7 +23,9 @@ SOFTWARE.
 */
 package sic.saga.demo.stock.service;
 
+import sic.saga.demo.stock.config.StockProperties;
 import sic.saga.demo.stock.entity.Store;
+import sic.saga.demo.stock.service.ContactStore.ContactStoreService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Order;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,8 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -49,6 +53,7 @@ import lombok.extern.slf4j.Slf4j;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration.class)
 @ActiveProfiles("test")
+@Import({StockService.class, ReservationLog.class, StockProperties.class})
 class ServiceTest {
 
   @Container
@@ -60,6 +65,9 @@ class ServiceTest {
     r.add("spring.datasource.username", postgres::getUsername);
     r.add("spring.datasource.password", postgres::getPassword);
   }
+
+  @MockBean
+  private ContactStoreService stores;
 
   @Autowired
   private StockService __service;
