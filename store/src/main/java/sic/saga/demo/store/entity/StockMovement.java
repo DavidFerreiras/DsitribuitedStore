@@ -54,6 +54,10 @@ public class StockMovement {
     @Column(name = "transaction_id")
     private UUID transactionId;
 
+    /** The sale in this database, when the reason is SALE. */
+    @Column(name = "ref_sale_id")
+    private Long saleId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -61,13 +65,14 @@ public class StockMovement {
     @Column(name = "published_at")
     private Instant publishedAt;
 
-    public StockMovement(Inventory inventory, BigDecimal qtyDelta, Reason reason, UUID transactionId) {
+    public StockMovement(Inventory inventory, BigDecimal qtyDelta, Reason reason, UUID transactionId, Long saleId) {
         this.eventId = UUID.randomUUID();
         this.store = inventory.getStore();
         this.product = inventory.getProduct();
         this.qtyDelta = qtyDelta;
         this.reason = reason;
         this.transactionId = transactionId;
+        this.saleId = saleId;
         this.createdAt = Instant.now();
     }
 }

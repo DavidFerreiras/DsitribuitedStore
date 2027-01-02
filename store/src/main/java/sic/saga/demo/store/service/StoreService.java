@@ -77,20 +77,15 @@ public class StoreService {
     }
 
     public Price getPrice(Store s, Product p) {
-        Price pr = null;
-
-        List<Price> lp = priceRepository.findByProductIdAndStoreIsNullAndEffectiveContains(p.getId(), LocalDate.now());
-        if (lp.size() == 1) //Global price
-            pr = lp.get(0);
-        else {
-            lp = priceRepository.findByProductIdAndStoreIdAndEffectiveContains(p.getId(), s.getId(), LocalDate.now());
-            if (lp.size() == 0) {
-                __logger.error("No price available for store {} and product {}", s.getId(), p.getId());
-                throw new StoreException("No price available for that store and product");
-            } else pr = lp.get(0);
-
+        // The price of the store replaces the global one
+        List<Price> lp = priceRepository.findByProductIdAndStoreIdAndEffectiveContains(p.getId(), s.getId(), LocalDate.now());
+        if (lp.isEmpty()) {
+            lp = priceRepository.findByProductIdAndStoreIsNullAndEffectiveContains(p.getId(), LocalDate.now());
         }
-
-        return pr;
+        if (lp.isEmpty()) {
+            __logger.error("No price available for store {} and product {}", s.getId(), p.getId());
+            throw new StoreException("No price available for that store and product");
+        }
+        return lp.get(0);
     }
 }

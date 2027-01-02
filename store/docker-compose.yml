@@ -10,13 +10,10 @@ services:
     volumes:
       - ./data:/var/lib/postgresql/data
       - ./my-postgres.conf:/etc/postgresql/postgresql.conf
-      - ./setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql
-      - ./setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql
-      - ./setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql
+      - ./setup-master:/setup:ro
+      - ./setup-master/init-store.sql:/docker-entrypoint-initdb.d/init-store.sql:ro
     environment:
       - 'POSTGRES_PASSWORD=a_passwd234'
       - 'POSTGRES_DB=store_service'
       - 'STORE_CODE=ST-001'
       - 'STORE_NAME=Chiado Store'
-      - 'STORE_INITIAL_STOCK=100'
-      - 'STORE_SAFETY_STOCK=10'
