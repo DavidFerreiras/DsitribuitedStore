@@ -25,6 +25,8 @@ package sic.saga.demo.stock.entity;
 
 import javax.persistence.*;
 import java.math.BigDecimal;
+import java.util.UUID;
+
 @Entity
 @Table(name = "stock_movements", schema = "retail")
 public class StockMovement {
@@ -33,6 +35,9 @@ public class StockMovement {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "movement_id")
     private Long movementId;
+
+    @Column(name = "transaction_id")
+    private UUID transactionId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "store_id", nullable = false)
@@ -63,6 +68,8 @@ public class StockMovement {
         return movementId;
     }
 
+    public UUID getTransactionId() { return transactionId; }
+    public void setTransactionId(UUID transactionId) { this.transactionId = transactionId; }
     public void setMovementId(Long movementId) {
         this.movementId = movementId;
     }

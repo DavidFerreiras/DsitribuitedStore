@@ -122,9 +122,7 @@ public class PaymentService {
 
         Payment item = payments.get(0);
         CreditCard card = creditCardRepository.findByCardNumber(creditCard);
-        if (item.getCreditCardId().equals(card) && item.getIssuer().equals(issuer) && item.getAmount().negate().equals(amount))
-            return false;
-
-        return true;
+        return item.getCreditCardId().equals(card) && item.getIssuer().equals(issuer)
+                && item.getAmount().negate().compareTo(amount) == 0;
     }
 }

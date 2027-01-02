@@ -6,6 +6,10 @@ spring:
     schemas:  
       - retail
     default-schema: retail
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false             # no broker in the tests
   datasource:
     url: jdbc:postgresql://localhost:5432/store_service
     username: postgres
@@ -19,3 +23,6 @@ spring:
 app:
   api-key: NxzrehYu67vkfqs9utIws2ifgzVZzjJ9XZ7LFSCTgpQ1oB9ESi9G8MCZ9
   api-key-header: X-API-KEY
+  store:
+    code: ST-001
+    sync-interval-ms: 3600000

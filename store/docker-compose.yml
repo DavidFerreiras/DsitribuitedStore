@@ -5,12 +5,18 @@ services:
     container_name: store_db
     restart: always
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:5436:5432"
     command: postgres -c config_file=/etc/postgresql/postgresql.conf
     volumes:
       - ./data:/var/lib/postgresql/data
       - ./my-postgres.conf:/etc/postgresql/postgresql.conf
-      - ./setup-master:/docker-entrypoint-initdb.d
+      - ./setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql
+      - ./setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql
+      - ./setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql
     environment:
       - 'POSTGRES_PASSWORD=a_passwd234'
       - 'POSTGRES_DB=store_service'
+      - 'STORE_CODE=ST-001'
+      - 'STORE_NAME=Chiado Store'
+      - 'STORE_INITIAL_STOCK=100'
+      - 'STORE_SAFETY_STOCK=10'

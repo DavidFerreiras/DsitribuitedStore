@@ -1,0 +1,83 @@
+package sic.saga.demo.store.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpException;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import sic.saga.demo.store.config.MessagingConfig;
+import sic.saga.demo.store.messaging.StockEvent;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * Synchronises the stock of this store with the stock service. While the broker
+ * can't be reached the movements stay in the database, and are sent when it returns.
+ */
+@Component
+public class StockSyncPublisher {
+    private final Logger __logger = LoggerFactory.getLogger(getClass());
+
+    private final InventoryService inventory;
+    private final RabbitTemplate rabbit;
+    private boolean online = true;
+    private boolean snapshotPending = true;
+
+    public StockSyncPublisher(InventoryService inventory, RabbitTemplate rabbit) {
+        this.inventory = inventory;
+        this.rabbit = rabbit;
+    }
+
+    @Scheduled(fixedDelayString = "${app.store.snapshot-interval-ms:60000}", initialDelayString = "${app.store.snapshot-interval-ms:60000}")
+    public void scheduleSnapshot() {
+        snapshotPending = true;
+    }
+
+    @Scheduled(fixedDelayString = "${app.store.sync-interval-ms:2000}")
+    public void synchronise() {
+        try {
+            Map<Long, StockEvent> events = inventory.unpublishedEvents();
+            for (Map.Entry<Long, StockEvent> e : events.entrySet()) {
+                publish(e.getValue());
+                inventory.markPublished(e.getKey());
+            }
+            if (snapshotPending) {
+                publish(inventory.snapshot());
+                snapshotPending = false;
+            }
+            if (!online) {
+                __logger.info("Connection to the broker restored");
+                online = true;
+            }
+        } catch (AmqpException e) {
+            if (online) {
+                __logger.warn("Working offline, the stock will be synchronised later: {}", e.getMessage());
+                online = false;
+                snapshotPending = true;
+            }
+        }
+    }
+
+    /** Returns only after the broker has the event stored in the queue. */
+    private void publish(StockEvent event) {
+        CorrelationData confirmation = new CorrelationData(UUID.randomUUID().toString());
+        rabbit.convertAndSend("", MessagingConfig.EVENTS_QUEUE, event, confirmation);
+        try {
+            CorrelationData.Confirm confirm = confirmation.getFuture().get(5, TimeUnit.SECONDS);
+            if (!confirm.isAck() || confirmation.getReturnedMessage() != null) {
+                throw new AmqpException("The broker didn't accept the event: " + confirm.getReason());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AmqpException("Interrupted while waiting for the broker", e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new AmqpException("No confirmation from the broker", e);
+        }
+    }
+}

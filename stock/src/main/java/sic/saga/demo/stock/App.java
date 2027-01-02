@@ -38,7 +38,6 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
 import io.swagger.v3.oas.annotations.info.Info;
 //import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
-import org.springframework.context.annotation.ComponentScan;
 
 //@SpringBootApplication(exclude={DataSourceAutoConfiguration.class})
 @SpringBootApplication
@@ -49,9 +48,8 @@ import org.springframework.context.annotation.ComponentScan;
                 description = "Stock Service API"
         )
 )
-@ComponentScan(basePackages = {"sic.saga.demo"})
 public class App {
     public static void main(String[] args) {
         SpringApplication.run(App.class, args);
     }
-}
+}

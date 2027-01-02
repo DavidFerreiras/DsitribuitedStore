@@ -1,0 +1,269 @@
+# Full system. Every value comes from the .env file.
+#   docker compose up --build -d
+
+x-postgres: &postgres
+  image: postgres:15
+  restart: unless-stopped
+  healthcheck:
+    # -h: only succeeds after the setup scripts, which run without TCP
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: ${DB_USER}
+  POSTGRES_PASSWORD: ${DB_PASSWORD}
+
+x-rabbitmq-env: &rabbitmq-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+  LOG_LEVEL: ${LOG_LEVEL}
+
+# A location: headquarters or a store. Each one has its own database, and it
+# doesn't depend on the broker or on the stock service to start and sell.
+x-store: &store
+  image: sic/store-service
+  build:
+    context: .
+    args:
+      MODULE: store
+  restart: unless-stopped
+
+x-store-env: &store-env
+  <<: *rabbitmq-env
+  STORE_PORT: 8080
+  STORE_DB_USER: ${DB_USER}
+  STORE_DB_PASSWORD: ${DB_PASSWORD}
+  STORE_API_KEY: ${STORE_API_KEY}
+  STORE_SYNC_INTERVAL_MS: ${STORE_SYNC_INTERVAL_MS}
+  STORE_SNAPSHOT_INTERVAL_MS: ${STORE_SNAPSHOT_INTERVAL_MS}
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    hostname: rabbitmq          # the queues are stored under the host name
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  stock-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${STOCK_DB_PORT}:5432"
+    volumes:
+      - stock-db-data:/var/lib/postgresql/data
+      - ./stock/setup-master:/docker-entrypoint-initdb.d:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: stock_service
+
+  stock:
+    image: sic/stock-service
+    build:
+      context: .
+      args:
+        MODULE: stock
+    restart: unless-stopped
+    depends_on:
+      stock-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STOCK_PORT}:8080"
+    environment:
+      <<: *rabbitmq-env
+      STOCK_PORT: 8080
+      STOCK_DB_URL: jdbc:postgresql://stock-db:5432/stock_service
+      STOCK_DB_USER: ${DB_USER}
+      STOCK_DB_PASSWORD: ${DB_PASSWORD}
+      STOCK_STORE_FALLBACK: ${STOCK_STORE_FALLBACK}
+      STOCK_QUERY_TIMEOUT_MS: ${STOCK_QUERY_TIMEOUT_MS}
+      STOCK_COMMAND_TIMEOUT_MS: ${STOCK_COMMAND_TIMEOUT_MS}
+      STOCK_RESERVE_DEADLINE_MS: ${STOCK_RESERVE_DEADLINE_MS}
+      STOCK_RELEASE_INTERVAL_MS: ${STOCK_RELEASE_INTERVAL_MS}
+
+  hq-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${HQ_DB_PORT}:5432"
+    volumes:
+      - hq-db-data:/var/lib/postgresql/data
+      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
+      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
+      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: store_service
+      STORE_CODE: ${HQ_CODE}
+      STORE_NAME: ${HQ_NAME}
+      STORE_INITIAL_STOCK: ${HQ_INITIAL_STOCK}
+      STORE_SAFETY_STOCK: ${HQ_SAFETY_STOCK}
+
+  hq:
+    <<: *store
+    depends_on:
+      hq-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HQ_PORT}:8080"
+    environment:
+      <<: *store-env
+      STORE_CODE: ${HQ_CODE}
+      STORE_TYPE: HQ
+      STORE_DB_URL: jdbc:postgresql://hq-db:5432/store_service
+
+  store1-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${STORE1_DB_PORT}:5432"
+    volumes:
+      - store1-db-data:/var/lib/postgresql/data
+      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
+      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
+      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: store_service
+      STORE_CODE: ${STORE1_CODE}
+      STORE_NAME: ${STORE1_NAME}
+      STORE_INITIAL_STOCK: ${STORE1_INITIAL_STOCK}
+      STORE_SAFETY_STOCK: ${STORE1_SAFETY_STOCK}
+
+  store1:
+    <<: *store
+    depends_on:
+      store1-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STORE1_PORT}:8080"
+    environment:
+      <<: *store-env
+      STORE_CODE: ${STORE1_CODE}
+      STORE_TYPE: STORE
+      STORE_DB_URL: jdbc:postgresql://store1-db:5432/store_service
+
+  store2-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${STORE2_DB_PORT}:5432"
+    volumes:
+      - store2-db-data:/var/lib/postgresql/data
+      - ./store/setup-master/V1__01-model.sql:/docker-entrypoint-initdb.d/01-model.sql:ro
+      - ./store/setup-master/V2__02-populate.sql:/docker-entrypoint-initdb.d/02-populate.sql:ro
+      - ./store/setup-master/zz-own-store.sql:/docker-entrypoint-initdb.d/03-own-store.sql:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: store_service
+      STORE_CODE: ${STORE2_CODE}
+      STORE_NAME: ${STORE2_NAME}
+      STORE_INITIAL_STOCK: ${STORE2_INITIAL_STOCK}
+      STORE_SAFETY_STOCK: ${STORE2_SAFETY_STOCK}
+
+  store2:
+    <<: *store
+    depends_on:
+      store2-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${STORE2_PORT}:8080"
+    environment:
+      <<: *store-env
+      STORE_CODE: ${STORE2_CODE}
+      STORE_TYPE: STORE
+      STORE_DB_URL: jdbc:postgresql://store2-db:5432/store_service
+
+  payment-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${PAYMENT_DB_PORT}:5432"
+    volumes:
+      - payment-db-data:/var/lib/postgresql/data
+      - ./payment/setup-master:/docker-entrypoint-initdb.d:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: payment_service
+
+  payment:
+    image: sic/payment-service
+    build:
+      context: .
+      args:
+        MODULE: payment
+    restart: unless-stopped
+    depends_on:
+      payment-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PAYMENT_PORT}:8080"
+    environment:
+      PAYMENT_PORT: 8080
+      PAYMENT_DB_URL: jdbc:postgresql://payment-db:5432/payment_service
+      PAYMENT_DB_USER: ${DB_USER}
+      PAYMENT_DB_PASSWORD: ${DB_PASSWORD}
+      PAYMENT_API_KEY: ${PAYMENT_API_KEY}
+      LOG_LEVEL: ${LOG_LEVEL}
+
+  order-db:
+    <<: *postgres
+    ports:
+      - "127.0.0.1:${ORDER_DB_PORT}:5432"
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+      - ./order/setup-master:/docker-entrypoint-initdb.d:ro
+    environment:
+      <<: *postgres-env
+      POSTGRES_DB: order_service
+
+  order:
+    image: sic/order-service
+    build:
+      context: .
+      args:
+        MODULE: order
+    restart: unless-stopped
+    depends_on:
+      order-db:
+        condition: service_healthy
+      stock:
+        condition: service_started
+      payment:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${ORDER_PORT}:8080"
+    environment:
+      ORDER_PORT: 8080
+      ORDER_DB_URL: jdbc:postgresql://order-db:5432/order_service
+      ORDER_DB_USER: ${DB_USER}
+      ORDER_DB_PASSWORD: ${DB_PASSWORD}
+      STOCK_SERVICE_URL: http://stock:8080
+      PAYMENT_SERVICE_URL: http://payment:8080
+      PAYMENT_API_KEY: ${PAYMENT_API_KEY}
+      ORDER_CONNECT_TIMEOUT_MS: ${ORDER_CONNECT_TIMEOUT_MS}
+      ORDER_READ_TIMEOUT_MS: ${ORDER_READ_TIMEOUT_MS}
+      ORDER_SAGA_RECOVERY_INTERVAL_MS: ${ORDER_SAGA_RECOVERY_INTERVAL_MS}
+      ORDER_SAGA_STALE_AFTER_MS: ${ORDER_SAGA_STALE_AFTER_MS}
+      LOG_LEVEL: ${LOG_LEVEL}
+
+volumes:
+  rabbitmq-data:
+  stock-db-data:
+  hq-db-data:
+  store1-db-data:
+  store2-db-data:
+  payment-db-data:
+  order-db-data:

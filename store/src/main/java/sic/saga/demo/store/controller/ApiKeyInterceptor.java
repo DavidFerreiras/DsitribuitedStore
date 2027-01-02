@@ -16,8 +16,7 @@ import javax.servlet.http.HttpServletResponse;
 
 @Component
 public class ApiKeyInterceptor implements HandlerInterceptor {
-    //@Value("${app.api-key}") String expectedKey;
-    String expectedKey="NxzrehYu67vkfqs9utIws2ifgzVZzjJ9XZ7LFSCTgpQ1oB9ESi9G8MCZ9";
+    @Value("${app.api-key}") String expectedKey;
     @Value("${app.api-key-header}") String headerName;
 
     @Override
@@ -31,4 +30,4 @@ public class ApiKeyInterceptor implements HandlerInterceptor {
         res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Missing or invalid API key");
         return false;
     }
-}
+}

@@ -23,81 +23,97 @@ SOFTWARE.
 */
 package sic.saga.demo.stock.controller;
 
-import sic.saga.demo.stock.service.StockService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpHeaders;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.http.ResponseEntity;
-import sic.saga.demo.common.model.Result;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import sic.saga.demo.stock.model.ReserveStockRequest;
+import sic.saga.demo.stock.model.ReserveStockResult;
+import sic.saga.demo.stock.model.StockView;
+import sic.saga.demo.stock.service.StockService;
 
-/**
- * This a simplified (not complete) version of what an stock service can be.
- * */
+import java.util.List;
+import java.util.UUID;
+
 @Slf4j
 @RestController
-@RestControllerAdvice
+@RequestMapping("/stock-service")
 public class StockServiceController {
-   
-    @Autowired
-    private StockService _service;
 
-    private static <T> ResponseEntity<String> getJSONResponseEntity(T entity) throws JsonProcessingException {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
+    private final StockService _service;
 
-        ObjectMapper mapper = new ObjectMapper();
-        // Disable the fail if object is empty. Otherwise generates an exception
-        mapper.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
-        return new ResponseEntity<>(mapper.writeValueAsString(entity), headers, HttpStatus.OK);
+    public StockServiceController(StockService service) {
+        this._service = service;
     }
 
-    @Operation(summary = "Get product stock")
+    @Operation(summary = "GetStockPorProduto: stock of a product at every location",
+            description = "Returns the last synchronised stock. With live=true the stores are asked through their queues.")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Successful operation",
-                    content = @Content(schema = @Schema(implementation = sic.saga.demo.common.model.Result.class))),
-            @ApiResponse(responseCode = "400", description = "Bad request")
+            @ApiResponse(responseCode = "200", description = "Stock per location"),
+            @ApiResponse(responseCode = "404", description = "Unknown product"),
+            @ApiResponse(responseCode = "503", description = "live=true and the message broker is unavailable")
     })
-    @GetMapping("/stock-service/inventory/product")
-    public ResponseEntity<String> productInventoryRequest(@PathVariable String productsku) throws Exception {
-        // process the object
-        log.info("GET:inventory/product {}", productsku);       
-        return getJSONResponseEntity(_service.inventoryBySKU(productsku));
-
+    @GetMapping("/inventory/product/{sku}")
+    public List<StockView> stockByProduct(@PathVariable String sku, @RequestParam(defaultValue = "false") boolean live) {
+        log.info("GET:inventory/product {} live={}", sku, live);
+        return _service.stockByProduct(sku, live);
     }
- 
-    @Operation(summary = "Make Inventory movements betrween stores")
+
+    @Operation(summary = "GetStockPorLoja: stock of every product at a location",
+            description = "Returns the last synchronised stock. With live=true the store is asked through its queue.")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Successful operation",
-                    content = @Content(schema = @Schema(implementation = sic.saga.demo.common.model.Result.class))),
-            @ApiResponse(responseCode = "400", description = "Bad request")
+            @ApiResponse(responseCode = "200", description = "Stock per product"),
+            @ApiResponse(responseCode = "404", description = "Unknown store"),
+            @ApiResponse(responseCode = "503", description = "live=true and the message broker is unavailable")
     })
-    @GetMapping("/order-service/inventory/move")
-    public ResponseEntity<String> createRequest(@RequestParam String sourceStoreCode, @RequestParam String destinStoreCode, @RequestParam String sku, @RequestParam Double quantity, @RequestParam String reason ) throws Exception {
-       
-        log.info("/order-service/inventory/move");  
-        _service.stockMovement(sourceStoreCode, destinStoreCode, sku, quantity, reason);
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        Result res = new Result("Success", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-        return new ResponseEntity<>(new ObjectMapper().writeValueAsString(res), headers, HttpStatus.OK);
+    @GetMapping("/inventory/store/{code}")
+    public List<StockView> stockByStore(@PathVariable String code, @RequestParam(defaultValue = "false") boolean live) {
+        log.info("GET:inventory/store {} live={}", code, live);
+        return _service.stockByStore(code, live);
     }
 
+    @Operation(summary = "ReserveStock: reserve all the products of an order, or none",
+            description = "Headquarters first, then the store with the most stock. Repeating a transactionId returns the first answer.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "'reserved' says yes or no, 'allocations' says where"),
+            @ApiResponse(responseCode = "400", description = "Invalid request"),
+            @ApiResponse(responseCode = "404", description = "Unknown product"),
+            @ApiResponse(responseCode = "409", description = "The same transaction is still being processed"),
+            @ApiResponse(responseCode = "503", description = "The message broker is unavailable")
+    })
+    @PostMapping("/reservations")
+    public ReserveStockResult reserve(@RequestBody ReserveStockRequest request) {
+        log.info("POST:reservations {}", request);
+        return _service.reserve(request);
+    }
+
+    @Operation(summary = "State of a reservation")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Current state"),
+            @ApiResponse(responseCode = "404", description = "Unknown transaction")
+    })
+    @GetMapping("/reservations/{transactionId}")
+    public ReserveStockResult reservation(@PathVariable UUID transactionId) {
+        return _service.reservation(transactionId);
+    }
+
+    @Operation(summary = "Release a reservation (saga compensation)",
+            description = "Accepted at once and repeatable. Each store is told in the background until it confirms.")
+    @ApiResponse(responseCode = "202", description = "The release is registered")
+    @DeleteMapping("/reservations/{transactionId}")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public void release(@PathVariable UUID transactionId) {
+        log.info("DELETE:reservations {}", transactionId);
+        _service.release(transactionId);
+    }
 }
-
