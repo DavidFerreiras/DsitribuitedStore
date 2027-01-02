@@ -107,9 +107,12 @@ export default function Catalog() {
           </div>
           {catalog.status === 'loading' && <p className="notice" role="status">A carregar os produtos…</p>}
           {catalog.status === 'error' && (
-            <div className="notice"><p>Não conseguimos carregar os produtos. O serviço de stock pode estar em baixo.</p><button className="secondary" onClick={loadCatalog}>Tentar novamente</button></div>
+            <div className="notice"><p>Não conseguimos carregar os produtos. Se a loja acabou de arrancar, aparecem dentro de um minuto.</p><button className="secondary" onClick={loadCatalog}>Tentar novamente</button></div>
           )}
-          {catalog.status === 'ready' && products.length === 0 && (
+          {catalog.status === 'ready' && catalog.products.length === 0 && (
+            <p className="notice" role="status">A loja está a arrancar. Os produtos aparecem aqui dentro de momentos.</p>
+          )}
+          {catalog.products.length > 0 && products.length === 0 && (
             <div className="notice"><p>Nenhum produto corresponde à pesquisa.</p><Link to="/">Ver todos os produtos</Link></div>
           )}
           <ul className="shelf">

@@ -45,6 +45,12 @@ export function ShopProvider({ children }) {
     )
   }, [])
   useEffect(() => { loadCatalog() }, [loadCatalog])
+  useEffect(() => {
+    // while the services start there are no products: keep asking until there are
+    if (catalog.status === 'loading' || catalog.products.length) return
+    const retry = setTimeout(loadCatalog, 3000)
+    return () => clearTimeout(retry)
+  }, [catalog, loadCatalog])
 
   const value = useMemo(() => {
     const lines = Object.entries(basket)
